@@ -1,17 +1,9 @@
 {...}: {
   imports = [
-    ./atuin.nix
-    ./foot.nix
-    ./fzf.nix
+    ./desktop
+    ./shell
     ./git.nix
     ./neovim.nix
-    ./niri.nix
     ./packages.nix
-    ./starship.nix
-    ./tmux.nix
-    ./yazi.nix
-    ./zathura.nix
-    ./zoxide.nix
-    ./zsh.nix
   ];
 }
