@@ -261,16 +261,21 @@ in {
     ./hardware-configuration.nix
     ./disko.nix
     inputs.dispatcher.nixosModules.gateway
+    ../../modules/agent-nix-trust.nix
     # >>> p6-deploy:import >>>
     ./dispatcher-1d.nix
     # <<< p6-deploy:import <<<
     ./dispatcher-telegram.nix # stage 2: the read-only Telegram reader (needs the agenix secret first, see docs/patches/telegram-reader.md in the dispatcher repo)
   ];
 
-  # lux stays a trusted user on homelab only: deploy-homelab (nh os switch --build-host/--target-host
-  # homelab) copies unsigned store paths and derivations from legion to this store as lux. On
-  # legion lux is not trusted (hosts/legion/configuration.nix), see agent-switch.nix.
-  nix.settings.trusted-users = ["root" "lux"];
+  # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
+  # nix daemon; see modules/agent-nix-trust.nix and hosts/legion/agent-switch.nix). Legion trusts
+  # this host's store twice: the remote builder (lux@homelab) and the harmonia signature
+  # (cache.rakhmatullin.dev, signKeyPaths). deploy-homelab does not need trust: nh evaluates on
+  # legion, copies only the .drv closure here (derivations and sources are content-addressed, which
+  # an untrusted user may add), builds on this host through the daemon (`nix build <drv>^*`, built
+  # here) and activates with sudo. Nothing is copied back or built on legion.
+  nix.settings.trusted-users = lib.mkForce ["root"];
 
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
@@ -1118,7 +1123,9 @@ in {
     };
   };
 
-  environment.systemPackages = [disc];
+  # git: the dispatcher flake input is fetched over ssh as lux (git+ssh://lux@homelab/...), which runs
+  # git-upload-pack from the login PATH here. It used to come from lux's imperative nix profile.
+  environment.systemPackages = [disc pkgs.git];
 
   systemd.services."disc@" = {
     description = "Rip or burn the disc in %I";
