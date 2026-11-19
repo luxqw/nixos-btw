@@ -12,20 +12,32 @@
 # Trust model (the agent shell is lux, and lux can write /etc/nixos and its .git):
 #  - root never runs git, never evaluates Nix code and never fetches anything on or from the repo:
 #    the revision, the dirty check and the whole flake evaluation run as lux (setpriv, minimal
-#    environment, no capabilities). A lux-planted core.fsmonitor or filter, or a committed .nix
-#    file calling builtins.fetchTree/fetchGit, therefore runs as lux, which is no escalation: lux
-#    cannot read a root-only path, so none can be copied into the world-readable store;
+#    environment, no capabilities, no inherited lock or journal descriptors). A lux-planted
+#    core.fsmonitor or filter, or a committed .nix file calling builtins.fetchTree/fetchGit,
+#    therefore runs as lux, which is no escalation: lux cannot read a root-only path, so none can
+#    be copied into the world-readable store;
 #  - the evaluation prints the toplevel's .drv path; root validates it (one /nix/store/*.drv path
 #    named nixos-system-<host>) and only realises that .drv (`nix build '<drv>^out'`, which
-#    evaluates nothing);
-#  - what the owner approves is what gets switched: the closure diff summary is computed by root
-#    from the realised result against /run/current-system, shown in the touch notice and written
-#    to last.json, and exactly that store path is the one switched;
-#  - lux is not in nix.settings.trusted-users on legion (hosts/legion/configuration.nix), so lux
-#    cannot pre-register store paths with forged content for the build to reuse: the daemon
-#    takes only signed or content-addressed paths from lux;
-#  - the touch is bound to this unit: its own PAM service, with its own u2f origin/appid and
-#    its own authfile (u2f_keys_agent_switch), so a sudo/polkit/login touch cannot satisfy it.
+#    evaluates nothing). The .drv is what a lux process evaluated from the rev, not a function of
+#    the rev that root checked: the evaluation runs in a fresh per-run HOME and cache with a
+#    root-owned empty user nix.conf, so nothing lux left behind earlier (plugin-files, eval or
+#    fetcher caches) is read, but lux can still write while the run lasts. The notice and last.json
+#    say so ("evaluated as lux from <rev>"); what the touch approves is the closure diff;
+#  - the closure diff summary is computed by root from the realised result against
+#    /run/current-system, shown in the touch notice and written to last.json, and exactly that
+#    store path is the one switched;
+#  - lux is not a trusted nix user on legion nor on homelab (modules/agent-nix-trust.nix asserts
+#    it, including extra-trusted-users, groups and nix.extraOptions): legion's daemon trusts
+#    homelab's store through the remote builder (lux@homelab) and the harmonia signature, so lux
+#    must not be root-equivalent there either. An untrusted lux cannot pre-register store paths
+#    with forged content for the build to reuse: the daemons take only signed or content-addressed
+#    paths from lux;
+#  - the touch is bound to this unit's credential, not to a request: the unit has its own PAM
+#    service with its own u2f origin/appid and authfile (u2f_keys_agent_switch), so a pam://legion
+#    credential (sudo, login, polkit) cannot be reused for it. A physical touch cannot be bound to
+#    one pending request: the key shows no origin, and a touch given for something else while the
+#    unit waits completes the unit's request. The desktop notice says what is being approved (rev,
+#    result, closure diff); the owner touches only when they started or expect a switch.
 # The former flake.lock input-type allowlist and the restricted-mode flake.nix/flake.lock
 # comparison are gone: they only guarded root's own fetching and evaluation, which no longer
 # exist, and they refused legitimate new inputs. nix still refuses a flake.nix that disagrees
@@ -53,15 +65,19 @@
     log() { echo "nixos-agent-switch: $*"; }
 
     # Write last.json (readable by the owner) and append one line to history.jsonl. Needs the
-    # globals state, started, rev, drv, prev_sys, new_sys, summary, probes_json, probes_after_json.
-    # `summary` is the closure diff summary root computed between prev_sys and the realised new_sys.
+    # globals state, started, rev, drv, prev_sys, new_sys, summary, evaluated_by, probes_json,
+    # probes_after_json. `summary` is the closure diff summary root computed between prev_sys and
+    # the realised new_sys; `evaluated_by` is the user whose process evaluated `drv` from `rev`
+    # (empty until an evaluation ran): the .drv is what that process printed, not a checked function
+    # of the rev.
     finish() {
       outcome=$1 reason=$2
       jq -n --arg rev "$rev" --arg start "$started" --arg end "$(date -Is)" \
         --arg outcome "$outcome" --arg reason "$reason" --arg invocation "''${INVOCATION_ID:-}" \
         --arg drv "$drv" --arg from "$prev_sys" --arg to "$new_sys" --arg summary "$summary" \
+        --arg evaluated_by "$evaluated_by" \
         --argjson probes "$probes_json" --argjson after "$probes_after_json" \
-        '{invocation: $invocation, rev: $rev, started: $start, ended: $end, outcome: $outcome, reason: $reason, drv: $drv, from: $from, to: $to, closure_diff: $summary, probes: $probes, probes_after_rollback: $after}' \
+        '{invocation: $invocation, rev: $rev, started: $start, ended: $end, outcome: $outcome, reason: $reason, drv: $drv, evaluated_by: $evaluated_by, from: $from, to: $to, closure_diff: $summary, probes: $probes, probes_after_rollback: $after}' \
         > "$state/last.json.new"
       chmod 0644 "$state/last.json.new"
       mv "$state/last.json.new" "$state/last.json"
@@ -80,7 +96,7 @@
     runtimeInputs = with pkgs; [coreutils jq];
     text = ''
       state=${stateDir}
-      started="" rev="" drv="" prev_sys="" new_sys="" summary="" outcome="" reason="" probes_json="[]" probes_after_json="[]"
+      started="" rev="" drv="" prev_sys="" new_sys="" summary="" evaluated_by="" outcome="" reason="" probes_json="[]" probes_after_json="[]"
       ${commonFns}
       inv=''${INVOCATION_ID:-none}
       rm -f "$state/pending"
@@ -96,6 +112,7 @@
         new_sys=$(jq -r '.to // ""' "$state/current.json")
         drv=$(jq -r '.drv // ""' "$state/current.json")
         summary=$(jq -r '.closure_diff // ""' "$state/current.json")
+        evaluated_by=$(jq -r '.evaluated_by // ""' "$state/current.json")
       fi
       [ -n "$started" ] || started=$(date -Is)
       finish interrupted "the unit ended without a result (service result ''${SERVICE_RESULT:-?}, exit ''${EXIT_STATUS:-?}, last phase $phase); check the journal and /run/current-system"
@@ -160,7 +177,7 @@
         notify_send=${lib.getExe' pkgs.libnotify "notify-send"}
 
         started=$(date -Is)
-        rev="" drv="" prev_sys="" new_sys="" summary="" outcome="" reason="" probes_json="[]" probes_after_json="[]" phase=start
+        rev="" drv="" prev_sys="" new_sys="" summary="" evaluated_by="" outcome="" reason="" probes_json="[]" probes_after_json="[]" phase=start
         ${commonFns}
 
         mkdir -p "$state"
@@ -171,15 +188,19 @@
         fi
 
         snap=$(mktemp -d)
-        trap 'rm -rf "$snap"; rm -f "$state/pending"' EXIT
+        eval_home=""
+        trap 'rm -rf "$snap"; [ -z "$eval_home" ] || rm -rf "$eval_home"; rm -f "$state/pending"' EXIT
         rm -f "$state/pending"
+        # Evaluation homes of earlier runs (a unit cut off before its trap ran): the lock is held,
+        # so none is in use. Nothing the owner left in one is ever read again.
+        find "$state" -mindepth 1 -maxdepth 1 \( -name 'eval.*' -o -name eval-home \) -exec rm -rf {} +
 
         # Progress marker for the ExecStopPost helper (what ran last if the unit is cut off).
         progress() {
           phase=$1
           jq -n --arg i "''${INVOCATION_ID:-}" --arg phase "$phase" --arg rev "$rev" --arg start "$started" \
-            --arg drv "$drv" --arg from "$prev_sys" --arg to "$new_sys" --arg summary "$summary" \
-            '{invocation: $i, phase: $phase, rev: $rev, started: $start, drv: $drv, from: $from, to: $to, closure_diff: $summary}' \
+            --arg drv "$drv" --arg from "$prev_sys" --arg to "$new_sys" --arg summary "$summary" --arg evaluated_by "$evaluated_by" \
+            '{invocation: $i, phase: $phase, rev: $rev, started: $start, drv: $drv, from: $from, to: $to, closure_diff: $summary, evaluated_by: $evaluated_by}' \
             > "$state/current.json.new"
           mv "$state/current.json.new" "$state/current.json"
         }
@@ -209,12 +230,16 @@
         # validated before it is used.
         owner_uid=$(id -u "$owner")
         owner_gid=$(id -g "$owner")
+        # Descriptors: the lock (9) is closed, stdin is empty, and stderr goes to a file instead of the
+        # unit's journal stream, so what the owner's code prints cannot pose as a line of this unit.
+        # Only stdout (captured or redirected by the caller) is left.
         owner_git() {
           timeout 120 setpriv --reuid "$owner_uid" --regid "$owner_gid" "''${owner_priv[@]}" \
             env -i "PATH=$PATH" HOME=/var/empty GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
               GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_ATTR_NOSYSTEM=1 \
             git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false \
-              -c core.pager=cat -c protocol.ext.allow=never "$@"
+              -c core.pager=cat -c protocol.ext.allow=never "$@" \
+            </dev/null 9>&- 2>> "$snap/owner-git.err"
         }
 
         rev=$(owner_git -C "$repo" rev-parse --verify --quiet "refs/heads/main^{commit}") || rev=""
@@ -266,25 +291,34 @@
         # fetchGit on a root-readable path, import of a planted file, import-from-derivation) can only
         # do what the owner can do. The result is one .drv path; root validates it and only realises
         # that derivation, which evaluates nothing.
-        # The owner's nix gets its own HOME, in the state dir: the eval and fetcher caches survive
-        # between runs, and the owner's ~/.config/nix/nix.conf (plugin-files, ...) stays out of it.
+        # What the owner's nix reads: a fresh HOME (and with it a fresh eval cache and fetcher cache)
+        # created by root for this run and removed at the end, a user nix.conf that is an empty
+        # root-owned store file (NIX_USER_CONF_FILES; XDG_CONFIG_HOME points at /var/empty so no
+        # other user config directory is searched), no NIX_CONFIG (env -i). So nothing the owner left
+        # behind earlier (~/.config/nix/nix.conf with plugin-files, a poisoned ~/.cache/nix, a
+        # .gitconfig) is read. The owner can still write the fresh HOME while the run lasts: the .drv
+        # is what a process of the owner evaluated from the rev, which is why last.json says
+        # evaluated_by and the closure diff, not the rev, is what the touch approves.
         # ssh finds the owner's keys and known_hosts through the passwd home directory, not $HOME, so
         # a git+ssh flake input works from here; BatchMode makes a key that needs a passphrase or a
         # touch fail the evaluation (a refusal) instead of hanging the unit.
         owner_home=$(getent passwd "$owner" | cut -d: -f6)
-        eval_home=$state/eval-home
-        mkdir -p "$eval_home"
+        eval_home=$(mktemp -d "$state/eval.XXXXXX")
         chown "$owner_uid:$owner_gid" "$eval_home"
         chmod 0700 "$eval_home"
+        empty_nix_conf=${pkgs.writeText "nixos-agent-switch-empty-nix.conf" ""}
         ssh_cmd=${lib.escapeShellArg cfg.evalSshCommand}
         if [ -r "$owner_home/.ssh/config" ]; then ssh_cmd="$ssh_cmd -F $owner_home/.ssh/config"; fi
         owner_nix() {
           timeout "$eval_timeout" setpriv --reuid "$owner_uid" --regid "$owner_gid" "''${owner_priv[@]}" \
-            env -i "PATH=$PATH" "HOME=$eval_home" NIX_REMOTE=daemon GIT_TERMINAL_PROMPT=0 \
+            env -i "PATH=$PATH" "HOME=$eval_home" XDG_CONFIG_HOME=/var/empty \
+              "NIX_USER_CONF_FILES=$empty_nix_conf" NIX_REMOTE=daemon GIT_TERMINAL_PROMPT=0 \
               "GIT_SSH_COMMAND=$ssh_cmd" \
-            nix --extra-experimental-features 'nix-command flakes' "$@"
+            nix --extra-experimental-features 'nix-command flakes' "$@" \
+            </dev/null 9>&-
         }
 
+        evaluated_by=$owner
         progress eval
         ref="git+file://$repo?rev=$rev#$attr"
         log "evaluating $ref as $owner"
@@ -401,18 +435,21 @@
 
         # ---- 4. the touch ---------------------------------------------------------------------
         progress touch
-        log "TOUCH REQUIRED: touch the YubiKey within $touch_timeout s to switch legion to ''${rev:0:12} (result ''${new_sys:11:12}): $summary"
+        log "TOUCH REQUIRED: touch the YubiKey within $touch_timeout s only if you started or expect this switch: legion to ''${rev:0:12} (built from ''${rev:0:12}, evaluated as $owner; result ''${new_sys:11:12}): $summary"
         if [ "$dry" = 1 ]; then
           log "dry run: stopping before the touch"
           finish dry-run "stopped before the touch"
           exit 0
         fi
-        msg="Touch the YubiKey within $touch_timeout s to switch legion to ''${rev:0:12} (result ''${new_sys:11:12}). $summary"
+        # The touch cannot be bound to this request (any touch given while the unit waits completes
+        # it), so the notice says what is being approved and when to touch at all.
+        msg="Коснись YubiKey в течение $touch_timeout с, только если ты сам это запустил или ждёшь переключения. Переключить legion на ''${rev:0:12}: собрано из ''${rev:0:12} (вычислено от $owner), результат ''${new_sys:11:12}. $summary"
+        title="legion: нужно касание ключа"
         timeout 10 systemd-run --machine="$owner@.host" --user --collect --quiet \
-            "$notify_send" -u critical -t $((touch_timeout * 1000)) -a nixos-agent-switch "legion switch waiting for you" "$msg" \
+            "$notify_send" -u critical -t $((touch_timeout * 1000)) -a nixos-agent-switch "$title" "$msg" \
           || timeout 10 setpriv --reuid "$owner_uid" --regid "$owner_gid" --init-groups \
             env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$owner_uid/bus" \
-            "$notify_send" -u critical -t $((touch_timeout * 1000)) -a nixos-agent-switch "legion switch waiting for you" "$msg" \
+            "$notify_send" -u critical -t $((touch_timeout * 1000)) -a nixos-agent-switch "$title" "$msg" \
           || log "no desktop notification (the touch prompt is only in the journal)"
 
         if ! timeout "$touch_timeout" pamtester nixos-agent-switch "$owner" authenticate; then
@@ -625,8 +662,11 @@ in {
     # off the auth stack is pam_u2f (sufficient) then pam_deny: success only through the key.
     # (u2f as `required` would be followed by pam_deny and always fail.)
     # The u2f rule has its own origin, appid and authfile, so only a credential enrolled for this
-    # unit works: a sudo, login or polkit touch (origin pam://legion) cannot satisfy it, and a
-    # touch for this unit cannot satisfy those.
+    # unit works: a pam://legion credential (sudo, login, polkit) cannot be reused for it, and the
+    # unit's credential cannot be reused for those. That binds the credential, not the touch: the
+    # key shows no origin, so a physical touch given for something else while this unit waits
+    # completes its request. The notice says what is being approved; the owner touches only when
+    # they started or expect a switch.
     security.pam.services.nixos-agent-switch = {
       unixAuth = false;
       u2f.enable = true;
@@ -638,6 +678,9 @@ in {
       };
     };
 
+    # The owner must stay out of nix's trusted users (modules/agent-nix-trust.nix asserts it).
+    agentNixTrust.users = [cfg.user];
+
     # The stack must stay exactly: pam_u2f (sufficient), pam_deny. A future global PAM option
     # (fprint, rssh, ...) that adds an auth path without a touch fails the build instead.
     assertions = let
@@ -647,12 +690,6 @@ in {
       {
         assertion = lib.sort lib.lessThan authRules == ["deny" "u2f"];
         message = "security.pam.services.nixos-agent-switch must authenticate with pam_u2f and pam_deny only, found auth rules: ${lib.concatStringsSep ", " authRules}";
-      }
-      {
-        # A trusted user is root-equivalent through the nix daemon: it could pre-register store
-        # paths with forged content, so the touch would not bind to what is switched.
-        assertion = !(lib.elem cfg.user config.nix.settings.trusted-users || lib.elem "*" config.nix.settings.trusted-users);
-        message = "nix.settings.trusted-users must not contain ${cfg.user} (or *) on a host with the agent switch unit: see the trust model in hosts/legion/agent-switch.nix";
       }
     ];
 
