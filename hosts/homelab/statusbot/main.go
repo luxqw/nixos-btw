@@ -185,6 +185,7 @@ func (b *Bot) serve() {
 		}
 		go ap.loop()
 		go newReminderPoller(ap).loop(remindPollSeconds * time.Second) // T2.3: time reminders, same botUrl
+		go newOutcomePoller(ap).loop(outcomePollSeconds * time.Second) // T2.4a: how a queued tap ended, same botUrl
 	}
 
 	offset := 0

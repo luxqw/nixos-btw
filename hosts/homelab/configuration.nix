@@ -227,8 +227,8 @@
   loopback = port: "http://127.0.0.1:${toString port}";
 
   # The dispatcher gateway's health endpoints (services.dispatcher-gateway.approval, loopback only, never published).
-  # Gatus has no per-endpoint quiet hours: the two soft endpoints apply 23:00-09:00 themselves (they answer 200 then);
-  # the gateway-down alert has no quiet hours and fires at any hour.
+  # There is no quiet window (owner decision R3): the endpoints answer 503 and Gatus alerts at any hour;
+  # the soft ones only wait out a legion that is asleep or a failure younger than 15 minutes.
   dispatcherHealth = config.services.dispatcher-gateway.approval.enable;
   dispatcherBase = "http://127.0.0.1:${toString config.services.dispatcher-gateway.approval.botPort}";
   dispatcherEndpoint = name: path: description: {
