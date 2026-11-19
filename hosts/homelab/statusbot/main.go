@@ -176,6 +176,7 @@ func (b *Bot) serve() {
 			log.Fatal(err)
 		}
 		go ap.loop()
+		go newReminderPoller(ap).loop(remindPollSeconds * time.Second) // T2.3: time reminders, same botUrl
 	}
 
 	offset := 0
