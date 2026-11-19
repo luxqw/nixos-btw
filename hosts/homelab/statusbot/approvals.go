@@ -46,10 +46,6 @@ type ApprovalsConfig struct {
 	OwnerID int64 `json:"ownerId,omitempty"`
 	// PollSeconds is how often /bot/notices is read; 0 means 15.
 	PollSeconds int `json:"pollSeconds,omitempty"`
-	// QuietStart and QuietEnd ("HH:MM", host local time) hold new notices; empty
-	// means 23:00 and 09:00, equal values mean no quiet hours.
-	QuietStart string `json:"quietStart,omitempty"`
-	QuietEnd   string `json:"quietEnd,omitempty"`
 	// StateFile is where announced approvals are remembered across restarts;
 	// empty means /var/cache/statusbot/approvals.json.
 	StateFile string `json:"stateFile,omitempty"`
@@ -72,36 +68,6 @@ var (
 var terminalStates = map[string]bool{"denied": true, "revoked": true, "used": true, "expired": true, "cancelled": true}
 
 var knownStates = map[string]bool{"pending": true, "granted": true, "denied": true, "revoked": true, "used": true, "expired": true, "cancelled": true}
-
-// ── quiet hours ───────────────────────────────────────────────────────────
-
-type quietHours struct{ start, end int } // minutes after local midnight
-
-func parseClock(s, def string) (int, error) {
-	if s == "" {
-		s = def
-	}
-	h, m, ok := strings.Cut(s, ":")
-	hh, err1 := strconv.Atoi(h)
-	mm, err2 := strconv.Atoi(m)
-	if !ok || err1 != nil || err2 != nil || hh < 0 || hh > 23 || mm < 0 || mm > 59 {
-		return 0, fmt.Errorf("approvals: %q is not HH:MM", s)
-	}
-	return hh*60 + mm, nil
-}
-
-// active reports whether t falls in [start, end), also across midnight.
-func (q quietHours) active(t time.Time) bool {
-	m := t.Hour()*60 + t.Minute()
-	switch {
-	case q.start == q.end:
-		return false
-	case q.start < q.end:
-		return m >= q.start && m < q.end
-	default:
-		return m >= q.start || m < q.end
-	}
-}
 
 // ── what the gateway sends ────────────────────────────────────────────────
 
@@ -147,12 +113,13 @@ type stateFile struct {
 // ── the approver ──────────────────────────────────────────────────────────
 
 type approver struct {
-	b        *Bot
-	base     string
-	hc       *http.Client
+	b    *Bot
+	base string
+	hc   *http.Client
+	// slow is for the gateway calls that wait on more than one thing (the digest, a tapped button).
+	slow     *http.Client
 	now      func() time.Time
 	owner    int64
-	quiet    quietHours
 	interval time.Duration
 	path     string
 
@@ -168,21 +135,13 @@ func newApprover(b *Bot) (*approver, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("approvals.botUrl %q is not an http(s) URL", c.BotURL)
 	}
-	qs, err := parseClock(c.QuietStart, "23:00")
-	if err != nil {
-		return nil, err
-	}
-	qe, err := parseClock(c.QuietEnd, "09:00")
-	if err != nil {
-		return nil, err
-	}
 	a := &approver{
 		b:        b,
 		base:     strings.TrimRight(c.BotURL, "/"),
 		hc:       &http.Client{Timeout: 10 * time.Second},
+		slow:     &http.Client{Timeout: digestTimeout},
 		now:      time.Now,
 		owner:    c.OwnerID,
-		quiet:    quietHours{qs, qe},
 		interval: defaultPollSeconds * time.Second,
 		path:     c.StateFile,
 		state:    map[string]*tracked{},
@@ -267,6 +226,10 @@ func (a *approver) drop(id string) {
 // ── talking to the gateway ────────────────────────────────────────────────
 
 func (a *approver) gateway(method, path string, body any) (int, []byte, error) {
+	return a.gatewayVia(a.hc, method, path, body)
+}
+
+func (a *approver) gatewayVia(hc *http.Client, method, path string, body any) (int, []byte, error) {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -282,7 +245,7 @@ func (a *approver) gateway(method, path string, body any) (int, []byte, error) {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := a.hc.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
@@ -362,9 +325,6 @@ func (a *approver) process(n notice) {
 			return
 		}
 		if !known {
-			if a.quiet.active(a.now()) {
-				return // held until the quiet hours end
-			}
 			mid, err := a.sendNotice(n)
 			if err != nil {
 				log.Printf("approvals: announce %s: %v", n.ID, err)
@@ -571,6 +531,16 @@ func (b *Bot) answerCallback(id, text string) error {
 // message statusbot stored for that approval, with that approval's hash, is
 // passed on, and only as deny or revoke.
 func (a *approver) callback(cq callbackQuery) {
+	switch {
+	case strings.HasPrefix(cq.Data, actionPrefix):
+		a.actionCallback(cq) // a digest button (digest.go)
+		return
+	case strings.HasPrefix(cq.Data, noopPrefix): // the inert mark left on a tapped digest button
+		if err := a.b.answerCallback(cq.ID, ""); err != nil {
+			log.Print(err)
+		}
+		return
+	}
 	text := a.decide(cq)
 	if err := a.b.answerCallback(cq.ID, text); err != nil {
 		log.Print(err)

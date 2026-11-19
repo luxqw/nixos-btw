@@ -221,7 +221,7 @@ func TestReminderTextIsHTMLEscaped(t *testing.T) {
 
 func TestReminderNoQuietHours(t *testing.T) {
 	e := newRemEnv(t)
-	e.clock = time.Date(2026, 11, 19, 3, 0, 0, 0, time.UTC) // inside the default 23:00-09:00 quiet window
+	e.clock = time.Date(2026, 11, 19, 3, 0, 0, 0, time.UTC) // the middle of the night
 	e.gw.add(remID, "ночное")
 	e.p.tick()
 	if n := len(e.tg.of("sendMessage")); n != 1 {

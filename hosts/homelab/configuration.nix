@@ -1458,7 +1458,7 @@ in {
 
   systemd.services.statusbot-digest = {
     description = "Morning digest from the status bot";
-    startAt = "08:00";
+    startAt = "10:00";
     path = [pkgs.restic pkgs.openssh config.systemd.package];
     environment.RESTIC_CACHE_DIR = "/var/cache/statusbot";
     serviceConfig = {
