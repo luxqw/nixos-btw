@@ -167,6 +167,7 @@ in {
     inputs.dux-greeter.nixosModules.default
     ./hardware-configuration.nix
     ./agent-maintenance.nix
+    ../../modules/agent-nix-trust.nix
   ];
 
   # work-bridge and the SSH tunnel to the dispatcher gateway on homelab. Kept here, not in home.nix.
@@ -377,11 +378,16 @@ in {
   ];
 
   nix.settings = {
-    # lux is NOT a trusted user here: a trusted user is root-equivalent through the nix daemon (it can
-    # pre-register store paths with arbitrary content and set daemon options), which would void the
-    # YubiKey touch of nixos-agent-switch. Untrusted lux still builds, evaluates, runs nix develop and
-    # uses the configured substituters, builders and signature checks; it cannot add unsigned,
-    # non-content-addressed paths. homelab keeps lux trusted (deploy-homelab copies unsigned paths there).
+    # lux is NOT a trusted user here, nor on homelab (modules/agent-nix-trust.nix asserts it on both):
+    # a trusted user is root-equivalent through the nix daemon (it can pre-register store paths with
+    # arbitrary content and set daemon options), which would void the YubiKey touch of
+    # nixos-agent-switch. Legion's daemon trusts homelab's store through the remote builder
+    # (lux@homelab) and the harmonia signature below, so a trusted lux on homelab would be the same
+    # hole. Untrusted lux still builds, evaluates, runs nix develop and uses the configured
+    # substituters, builders and signature checks; it cannot add unsigned, non-content-addressed
+    # paths. Consequence for the remote builder: copying a legion-built, unsigned input to homelab as
+    # an untrusted user fails ("lacks a signature by a trusted key"); see the signing owner step in
+    # the agent-switch plan.
     trusted-users = lib.mkForce ["root"];
     builders-use-substitutes = true;
     connect-timeout = 3;

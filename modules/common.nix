@@ -21,7 +21,7 @@
     auto-optimise-store = true;
     experimental-features = ["nix-command" "flakes"];
     download-buffer-size = 268435456;
-    # trusted-users is set per host (legion: root only; homelab: root and lux).
+    # trusted-users stays root only on every host; modules/agent-nix-trust.nix keeps lux out.
   };
 
   nixpkgs.config.allowUnfree = true;
