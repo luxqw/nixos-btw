@@ -39,6 +39,7 @@ type reminder struct {
 	Text   string `json:"text"`
 	DueAt  string `json:"due_at"`
 	Offers int    `json:"offers"`
+	Late   string `json:"late,omitempty"` // e.g. "было на 19.11 в 18:00" when it goes out late (an outage)
 }
 
 func (r reminder) valid() bool {
@@ -47,7 +48,11 @@ func (r reminder) valid() bool {
 
 // reminderText is the Telegram message (HTML parse mode): the owner's words, escaped.
 func reminderText(r reminder) string {
-	return "⏰ <b>Напоминание</b>\n" + html.EscapeString(strings.TrimSpace(r.Text))
+	msg := "⏰ <b>Напоминание</b>\n" + html.EscapeString(strings.TrimSpace(r.Text))
+	if late := strings.TrimSpace(r.Late); late != "" {
+		msg += "\n<i>(" + html.EscapeString(late) + ")</i>"
+	}
+	return msg
 }
 
 // reminderPoller polls the gateway through the approvals client. Only the one
