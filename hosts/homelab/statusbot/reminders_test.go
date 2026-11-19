@@ -272,3 +272,14 @@ func TestReminderGarbageBodyDoesNotCrash(t *testing.T) {
 		t.Fatalf("garbage must be an error: tg=%d down=%v", e.tg.count(), e.p.down)
 	}
 }
+
+func TestReminderTextSaysWhenALateReminderWasDue(t *testing.T) {
+	onTime := reminderText(reminder{ID: "0123456789ab", Text: "позвонить <маме>"})
+	if onTime != "⏰ <b>Напоминание</b>\nпозвонить &lt;маме&gt;" {
+		t.Fatalf("on time: %q", onTime)
+	}
+	late := reminderText(reminder{ID: "0123456789ab", Text: "позвонить", Late: "было на 19.11 в 18:00"})
+	if late != "⏰ <b>Напоминание</b>\nпозвонить\n<i>(было на 19.11 в 18:00)</i>" {
+		t.Fatalf("late: %q", late)
+	}
+}
