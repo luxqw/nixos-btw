@@ -19,13 +19,7 @@ func (b *Bot) status() string {
 	var s strings.Builder
 	s.WriteString("<b>Status</b>\n")
 
-	failed, _ := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
-	var units []string
-	for _, line := range strings.Split(failed, "\n") {
-		if f := strings.Fields(line); len(f) > 0 {
-			units = append(units, f[0])
-		}
-	}
+	units := failedUnits()
 	if len(units) == 0 {
 		s.WriteString("✅ no failed units\n")
 	} else {
@@ -61,6 +55,18 @@ func (b *Bot) status() string {
 	return s.String()
 }
 
+// failedUnits lists the systemd units in the failed state.
+func failedUnits() []string {
+	failed, _ := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
+	var units []string
+	for _, line := range strings.Split(failed, "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			units = append(units, f[0])
+		}
+	}
+	return units
+}
+
 func getJSON(u string, out any) error {
 	c := &http.Client{Timeout: 10 * time.Second}
 	resp, err := c.Get(u)
@@ -93,7 +99,8 @@ func (b *Bot) gatusDown() ([]string, error) {
 	return down, nil
 }
 
-func (b *Bot) smart() string {
+// smartSummary reads Scrutiny: one "name temp" part per drive and the names of the failing drives.
+func (b *Bot) smartSummary() (parts, failing []string, err error) {
 	var body struct {
 		Data struct {
 			Summary map[string]struct {
@@ -108,19 +115,26 @@ func (b *Bot) smart() string {
 		} `json:"data"`
 	}
 	if err := getJSON(b.cfg.Scrutiny+"/api/summary", &body); err != nil {
-		return "⚠️ scrutiny: " + html.EscapeString(err.Error()) + "\n"
+		return nil, nil, err
 	}
-	var parts []string
-	ok := true
 	for _, d := range body.Data.Summary {
 		mark := ""
 		if d.Device.Status != 0 {
-			ok, mark = false, " FAILING"
+			failing = append(failing, d.Device.Name)
+			mark = " FAILING"
 		}
 		parts = append(parts, fmt.Sprintf("%s %d°C%s", d.Device.Name, d.Smart.Temp, mark))
 	}
+	return parts, failing, nil
+}
+
+func (b *Bot) smart() string {
+	parts, failing, err := b.smartSummary()
+	if err != nil {
+		return "⚠️ scrutiny: " + html.EscapeString(err.Error()) + "\n"
+	}
 	icon := "✅"
-	if !ok {
+	if len(failing) > 0 {
 		icon = "❌"
 	}
 	return fmt.Sprintf("%s SMART: %s\n", icon, strings.Join(parts, " · "))
@@ -275,7 +289,15 @@ func ago(d time.Duration) string {
 	}
 }
 
-func (b *Bot) backups() string {
+// backupClass is one kind of data in the 3-2-1 report. bad lists what is wrong with its repos (an error, or too old).
+type backupClass struct {
+	name          string
+	copies, media int
+	offsite, ok   bool
+	detail, bad   []string
+}
+
+func (b *Bot) backupClasses() []backupClass {
 	maxAge := time.Duration(b.cfg.MaxAgeHours * float64(time.Hour))
 	ages := map[string]snapshotAge{}
 	for _, c := range b.cfg.Classes {
@@ -286,42 +308,53 @@ func (b *Bot) backups() string {
 		}
 	}
 
-	var s strings.Builder
-	s.WriteString("<b>Backups</b> (3 copies · 2 media · 1 offsite)\n")
+	var out []backupClass
 	for _, c := range b.cfg.Classes {
-		copies, offsite := 1, false
+		bc := backupClass{name: c.Name, copies: 1}
 		media := map[string]bool{c.Live: true}
-		var detail []string
 		for _, r := range c.Repos {
 			a := ages[r]
 			switch {
 			case a.err != "":
-				detail = append(detail, r+" "+a.err)
+				bc.detail = append(bc.detail, r+" "+a.err)
+				bc.bad = append(bc.bad, r+": "+a.err)
 			case a.age > maxAge:
-				detail = append(detail, r+" "+ago(a.age)+" old")
+				bc.detail = append(bc.detail, r+" "+ago(a.age)+" old")
+				bc.bad = append(bc.bad, r+": "+ago(a.age))
 			default:
-				detail = append(detail, r+" "+ago(a.age))
-				copies++
+				bc.detail = append(bc.detail, r+" "+ago(a.age))
+				bc.copies++
 				medium := b.cfg.Repos[r].Medium
 				media[medium] = true
-				offsite = offsite || medium == "offsite"
+				bc.offsite = bc.offsite || medium == "offsite"
 			}
 		}
+		bc.media = len(media)
 		want := c.Copies
 		if want == 0 {
 			want = 3
 		}
+		bc.ok = bc.copies >= want && bc.media >= 2 && bc.offsite
+		out = append(out, bc)
+	}
+	return out
+}
+
+func (b *Bot) backups() string {
+	var s strings.Builder
+	s.WriteString("<b>Backups</b> (3 copies · 2 media · 1 offsite)\n")
+	for _, c := range b.backupClasses() {
 		icon := "✅"
-		if copies < want || len(media) < 2 || !offsite {
+		if !c.ok {
 			icon = "⚠️"
 		}
 		off := "no offsite"
-		if offsite {
+		if c.offsite {
 			off = "offsite"
 		}
 		fmt.Fprintf(&s, "%s <b>%s</b>: %d copies · %d media · %s\n    %s\n",
-			icon, html.EscapeString(c.Name), copies, len(media), off,
-			html.EscapeString(strings.Join(detail, " · ")))
+			icon, html.EscapeString(c.name), c.copies, c.media, off,
+			html.EscapeString(strings.Join(c.detail, " · ")))
 	}
 	return s.String()
 }

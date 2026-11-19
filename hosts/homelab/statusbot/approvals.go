@@ -116,8 +116,10 @@ type approver struct {
 	b    *Bot
 	base string
 	hc   *http.Client
-	// slow is for the gateway calls that wait on more than one thing (the digest, a tapped button).
+	// slow is for the gateway calls that wait on more than one thing (the digest); tapc is for a tapped button
+	// (above the gateway's own bound on a tap).
 	slow     *http.Client
+	tapc     *http.Client
 	now      func() time.Time
 	owner    int64
 	interval time.Duration
@@ -127,6 +129,12 @@ type approver struct {
 	state   map[string]*tracked
 	gwDown  bool
 	saveErr bool
+
+	// taps run off the update loop (digest.go): wg lets a test wait for them; kb is the keyboard last drawn for a
+	// message the bot edited, so concurrent taps on one message keep each other's marks.
+	wg   sync.WaitGroup
+	kbMu sync.Mutex
+	kb   map[int64][][]button
 }
 
 func newApprover(b *Bot) (*approver, error) {
@@ -140,6 +148,8 @@ func newApprover(b *Bot) (*approver, error) {
 		base:     strings.TrimRight(c.BotURL, "/"),
 		hc:       &http.Client{Timeout: 10 * time.Second},
 		slow:     &http.Client{Timeout: digestTimeout},
+		tapc:     &http.Client{Timeout: tapTimeout},
+		kb:       map[int64][][]button{},
 		now:      time.Now,
 		owner:    c.OwnerID,
 		interval: defaultPollSeconds * time.Second,
@@ -608,7 +618,7 @@ func shortCode(s string) string {
 
 // ── the digest line ───────────────────────────────────────────────────────
 
-// approvalsLine is the one line the 08:00 digest gains; "" when approvals are off.
+// approvalsLine is the long approvals line (the digest itself uses approvalsShort); "" when approvals are off.
 // It never fails: a gateway that is down or lacks /healthz/queue shows as "n/a".
 func (b *Bot) approvalsLine() string {
 	if b.cfg.Approvals.BotURL == "" {
@@ -625,7 +635,9 @@ func (a *approver) digestLine() string {
 	return "🔐 Approvals: " + a.pendingSummary() + " · Captures: " + a.queueSummary()
 }
 
-func (a *approver) pendingSummary() string {
+// pendingFirstSeen is the pending approvals (id -> first seen): the gateway's notices plus the ones only the state
+// file remembers. The error is the gateway's; the map is then the last known.
+func (a *approver) pendingFirstSeen() (map[string]float64, error) {
 	firstSeen := map[string]float64{}
 	ns, err := a.fetch()
 	owed := map[string]bool{}
@@ -642,6 +654,11 @@ func (a *approver) pendingSummary() string {
 		}
 	}
 	a.mu.Unlock()
+	return firstSeen, err
+}
+
+func (a *approver) pendingSummary() string {
+	firstSeen, err := a.pendingFirstSeen()
 	note := ""
 	if err != nil {
 		note = " (gateway unreachable, last known)"

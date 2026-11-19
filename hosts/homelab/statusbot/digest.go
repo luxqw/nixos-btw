@@ -1,16 +1,24 @@
 package main
 
 // The one-screen digest with buttons (dispatcher T2.4a). Once a day (statusbot-digest.timer, 10:00) and on
-// /digest, statusbot sends ONE message: a greeting, the dispatcher gateway's part (what needs the owner today,
-// Russian, built by the gateway from its cache of legion, so it works while the laptop sleeps), then statusbot's
-// own homelab lines (status, backups, approvals) and the inline keyboard the gateway asked for.
+// /digest, statusbot sends ONE message that fits a phone screen (at most maxMessageLines lines in all): a greeting,
+// the dispatcher gateway's part (what needs the owner today, Russian, built by the gateway from its cache of legion,
+// so it works while the laptop sleeps), then statusbot's own part as one or two short Russian lines (homelab, backups;
+// a third line only when approvals wait) and the inline keyboard the gateway asked for. /status and /backups keep the
+// long forms. statusbot counts its own lines first and asks the gateway for the rest (`?max_lines=N`).
 //
-//	GET  {botUrl}/bot/digest         {"text","buttons":[{"label","action_id","row"}],"empty","stale",...}
-//	POST {botUrl}/bot/action/<id>    {} -> {"ok","status_text","state"}   (the owner tapped a button)
+//	GET  {botUrl}/bot/digest?max_lines=N  {"text","buttons":[{"label","action_id","row"}],"empty","stale","legion_data",...}
+//	POST {botUrl}/bot/action/<id>         {} -> {"ok","status_text","state"}   (the owner tapped a button)
+//	GET  {botUrl}/bot/action-outcomes     [{"id","state","text"}]  taps answered «Сделаю…» that have finished since
+//	POST {botUrl}/bot/action-outcomes/<id>/sent  {}               the ack, after the line went out
 //
 // A button is the gateway's action id: callback data "a:<id>". The gateway runs only ids it issued (a tap while
 // legion sleeps is queued there and answers «Сделаю, когда ноутбук проснётся»), so statusbot never decides what a
 // button does: it checks that the press comes from the owner, in the owner's chat, and forwards the id.
+//
+// A tap is answered at once (so the button stops spinning), and the POST to the gateway runs off the update loop in
+// a goroutine: its result is written into the message by editing the tapped row. A tap the gateway answered «Сделаю…»
+// or «Уже делаю» gets one more line later from the outcome poller, when the action finishes (done, or failed).
 //
 // The gateway part is plain text from the gateway (which cleans and redacts it); it is HTML-escaped here. A gateway
 // that does not answer leaves statusbot's own part and one line «Шлюз не ответил». The digest is always sent: the
@@ -26,21 +34,30 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
-	// digestTimeout covers the gateway's Telegram reader call (it waits up to 20 s for the reader) and a tap that
-	// has to try legion first.
-	digestTimeout  = 40 * time.Second
+	// digestTimeout covers the gateway's Telegram reader call (it waits up to 20 s for the reader).
+	digestTimeout = 40 * time.Second
+	// tapTimeout is above the gateway's own bound on a tap (8 s: then it answers «Уже делаю» and goes on).
+	tapTimeout     = 15 * time.Second
 	maxDigestRows  = 8
 	maxDigestCols  = 2
 	maxButtonLabel = 40
+	// maxMessageLines is one phone screen: every line of the whole message, greeting and own lines included.
+	maxMessageLines = 15
+	maxOwnLineRunes = 110
 	// callback data is at most 64 bytes: "a:" + 12 hex.
 	actionPrefix = "a:"
 	noopPrefix   = "x:"
 	// answerMax is Telegram's limit for an answerCallbackQuery text.
 	answerMax = 200
+	// outcomePollSeconds is how often /bot/action-outcomes is read.
+	outcomePollSeconds = 30
+	// keyboardMemory bounds the message keyboards remembered between taps.
+	keyboardMemory = 64
 )
 
 var actionIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -52,14 +69,20 @@ type digestButton struct {
 }
 
 type gatewayDigest struct {
-	Text    string         `json:"text"`
-	Buttons []digestButton `json:"buttons"`
-	Empty   bool           `json:"empty"`
+	Text       string         `json:"text"`
+	Buttons    []digestButton `json:"buttons"`
+	Empty      bool           `json:"empty"`
+	LegionData string         `json:"legion_data"` // ok | stale | missing ("" from an older gateway)
+	AsOfLabel  string         `json:"as_of_label"`
 }
 
-// fetchDigest reads /bot/digest. The gateway part is optional for the digest, so an error is a value, not fatal.
-func (a *approver) fetchDigest() (*gatewayDigest, error) {
-	code, raw, err := a.gatewayVia(a.slow, "GET", "/bot/digest", nil)
+// fetchDigest reads /bot/digest, leaving maxLines lines for the gateway's part. The gateway part is optional for the
+// digest, so an error is a value, not fatal.
+func (a *approver) fetchDigest(maxLines int) (*gatewayDigest, error) {
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	code, raw, err := a.gatewayVia(a.slow, "GET", "/bot/digest?max_lines="+strconv.Itoa(maxLines), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -106,11 +129,103 @@ func cutRunes(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// digestMessage is the digest: the HTML text and the inline keyboard JSON ("" when there is no button).
+// ── statusbot's own part ──────────────────────────────────────────────────
+
+// ownLine cuts one raw line to maxOwnLineRunes and escapes it for HTML (in that order: no cut entity).
+func ownLine(raw string) string { return html.EscapeString(cutRunes(raw, maxOwnLineRunes)) }
+
+// homelabLines is statusbot's own part of the digest: one line when homelab and the backups are fine, otherwise
+// one or two lines saying what is wrong. The long forms stay in /status and /backups.
+func (b *Bot) homelabLines() []string {
+	var wrong []string
+	if u := failedUnits(); len(u) > 0 {
+		wrong = append(wrong, "сбой юнитов: "+strings.Join(u, ", "))
+	}
+	if down, err := b.gatusDown(); err != nil {
+		wrong = append(wrong, "Gatus не отвечает")
+	} else if len(down) > 0 {
+		wrong = append(wrong, "не отвечает: "+strings.Join(down, ", "))
+	}
+	for _, d := range b.cfg.Disks {
+		var st syscall.Statfs_t
+		if syscall.Statfs(d, &st) != nil || st.Blocks == 0 {
+			continue
+		}
+		if used := 100 * (1 - float64(st.Bavail)/float64(st.Blocks)); used > 90 {
+			wrong = append(wrong, fmt.Sprintf("диск %s %.0f%%", d, used))
+		}
+	}
+	if _, failing, err := b.smartSummary(); err != nil {
+		wrong = append(wrong, "SMART недоступен")
+	} else if len(failing) > 0 {
+		wrong = append(wrong, "SMART: "+strings.Join(failing, ", "))
+	}
+	var stale []string
+	for _, c := range b.backupClasses() {
+		if c.ok {
+			continue
+		}
+		why := "мало копий или носителей"
+		if len(c.bad) > 0 {
+			why = c.bad[0]
+		}
+		stale = append(stale, c.name+": "+why)
+	}
+	return composeOwnLines(wrong, stale)
+}
+
+// composeOwnLines is the wording: both fine is one line, otherwise a line per part that has a problem.
+func composeOwnLines(homelabWrong, backupsWrong []string) []string {
+	if len(homelabWrong) == 0 && len(backupsWrong) == 0 {
+		return []string{ownLine("🏠 Хоумлаб и бэкапы: всё в порядке")}
+	}
+	var out []string
+	if len(homelabWrong) == 0 {
+		out = append(out, ownLine("🏠 Хоумлаб: всё в порядке"))
+	} else {
+		out = append(out, ownLine("🏠 Хоумлаб: ⚠️ "+strings.Join(homelabWrong, "; ")))
+	}
+	if len(backupsWrong) == 0 {
+		out = append(out, ownLine("💾 Бэкапы: свежие"))
+	} else {
+		out = append(out, ownLine("💾 Бэкапы: ⚠️ "+strings.Join(backupsWrong, "; ")))
+	}
+	return out
+}
+
+// approvalsShort is the digest's approvals line («🔐 Ждут решения: 2»), "" when nothing waits and the capture
+// queue is fine. The long form (digestLine) stays for other callers.
+func (a *approver) approvalsShort() string {
+	var parts []string
+	if first, _ := a.pendingFirstSeen(); len(first) > 0 {
+		parts = append(parts, "ждут решения: "+strconv.Itoa(len(first)))
+	}
+	if strings.Contains(a.queueSummary(), "⚠️") {
+		parts = append(parts, "⚠️ очередь заметок")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ownLine("🔐 " + strings.Join(parts, " · "))
+}
+
+// emptyDigestLine is what an empty gateway digest says: nothing urgent only when the laptop's data is fresh.
+func emptyDigestLine(d *gatewayDigest) string {
+	switch d.LegionData {
+	case "missing":
+		return "Нет данных с ноутбука"
+	case "stale":
+		if d.AsOfLabel != "" {
+			return "Нет свежих данных с ноутбука (" + html.EscapeString(d.AsOfLabel) + ")"
+		}
+		return "Нет свежих данных с ноутбука"
+	}
+	return "Ничего срочного."
+}
+
+// digestMessage is the digest: the HTML text (at most maxMessageLines lines) and the inline keyboard JSON ("" when
+// there is no button).
 func (b *Bot) digestMessage() (string, string) {
-	var s strings.Builder
-	s.WriteString("☀️ <b>Доброе утро</b>\n")
-	markup := ""
 	var a *approver
 	if b.cfg.Approvals.BotURL != "" {
 		var err error
@@ -119,53 +234,78 @@ func (b *Bot) digestMessage() (string, string) {
 			a = nil
 		}
 	}
+	own := b.homelabLines()
 	if a != nil {
-		d, err := a.fetchDigest()
+		if l := a.approvalsShort(); l != "" {
+			own = append(own, l)
+		}
+	}
+	lines := []string{"☀️ <b>Доброе утро</b>"}
+	markup := ""
+	if a != nil {
+		room := maxMessageLines - len(lines) - len(own)
+		d, err := a.fetchDigest(room)
 		switch {
 		case err != nil:
 			log.Printf("digest: gateway: %v", err)
-			s.WriteString("\n⚠️ Шлюз не ответил\n")
+			lines = append(lines, "⚠️ Шлюз не ответил")
 		case d.Empty || strings.TrimSpace(d.Text) == "":
-			s.WriteString("\nНичего срочного.\n")
+			lines = append(lines, emptyDigestLine(d))
 		default:
-			s.WriteString("\n" + html.EscapeString(strings.TrimSpace(d.Text)) + "\n")
+			text := strings.Split(strings.TrimSpace(d.Text), "\n")
+			if len(text) > room { // the gateway has its own cap; a gateway that ignores ours is cut here
+				text = text[:max(room, 1)]
+			}
+			for _, l := range text {
+				lines = append(lines, html.EscapeString(l))
+			}
 			markup = digestKeyboard(d.Buttons)
 		}
 	}
-	s.WriteString("\n" + b.status() + "\n\n" + b.backups())
-	if a != nil {
-		s.WriteString("\n" + a.digestLine())
-	}
-	return s.String(), markup
+	return strings.Join(append(lines, own...), "\n"), markup
 }
 
 // ── taps ──────────────────────────────────────────────────────────────────
 
-// actionCallback handles a press on a digest button ("a:<id>"). It answers the query (the text is the gateway's
-// Russian status) and, when the gateway took the action, marks the tapped row as done in the message.
+// actionCallback handles a press on a digest button ("a:<id>"). It answers the query at once and runs the POST to
+// the gateway in a goroutine, so the update loop is free; the result is written into the message by runTap.
 func (a *approver) actionCallback(cq callbackQuery) {
-	text, mark := a.tap(cq)
-	if err := a.b.answerCallback(cq.ID, cutRunes(text, answerMax)); err != nil {
-		log.Print(err)
-	}
-	if mark != "" {
-		a.markTapped(cq, mark)
-	}
-}
-
-// tap returns the answer text and the mark for the tapped row ("✅", "🕓", or "" to leave the button).
-func (a *approver) tap(cq callbackQuery) (string, string) {
 	if cq.From.ID != a.owner || cq.Message == nil || cq.Message.Chat.ID != a.b.chatID {
-		return "", "" // not the owner: say nothing
+		a.answer(cq.ID, "") // not the owner: say nothing
+		return
 	}
 	id := strings.TrimPrefix(cq.Data, actionPrefix)
 	if !actionIDRe.MatchString(id) {
-		return "Ignored", ""
+		a.answer(cq.ID, "Ignored")
+		return
 	}
-	code, raw, err := a.gatewayVia(a.slow, "POST", "/bot/action/"+id, struct{}{})
+	a.answer(cq.ID, "Принято…")
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("digest: tap %s: %v", id, r)
+			}
+		}()
+		a.runTap(cq, id)
+	}()
+}
+
+func (a *approver) answer(id, text string) {
+	if err := a.b.answerCallback(id, cutRunes(text, answerMax)); err != nil {
+		log.Print(err)
+	}
+}
+
+// runTap POSTs the tap and edits the tapped row with what came back: «✅» done, «🕓» queued (the laptop sleeps),
+// «⏳» still running, «⚠️ why» for a refusal. A gateway that does not answer leaves a pressable «⚠️ …» button.
+func (a *approver) runTap(cq callbackQuery, id string) {
+	code, raw, err := a.gatewayVia(a.tapc, "POST", "/bot/action/"+id, struct{}{})
 	if err != nil || code >= 500 {
 		log.Printf("digest: action %s: %v (HTTP %d)", id, err, code)
-		return "Не получилось: шлюз не отвечает, нажми ещё раз", ""
+		a.markTapped(cq, "⚠️ Шлюз не ответил, нажми ещё раз", true)
+		return
 	}
 	var res struct {
 		OK         bool   `json:"ok"`
@@ -179,48 +319,185 @@ func (a *approver) tap(cq callbackQuery) (string, string) {
 	}
 	switch res.State {
 	case "done":
-		return text, "✅"
+		a.markTapped(cq, "✅ "+tappedLabel(cq), false)
 	case "queued":
-		return text, "🕓"
+		a.markTapped(cq, "🕓 "+tappedLabel(cq), false)
 	case "running":
-		return text, ""
-	default: // failed, unknown, expired: the button stays, the text says why
-		return text, ""
+		a.markTapped(cq, "⏳ "+tappedLabel(cq), false)
+	default: // failed, blocked, unknown, expired: the row says why
+		a.markTapped(cq, "⚠️ "+text, false)
 	}
 }
 
-// markTapped replaces the tapped button's keyboard row with one inert button «mark label», so nobody presses
-// twice and the owner sees what was done. It uses the keyboard Telegram sent with the callback; a message whose
-// keyboard is not there is left alone.
-func (a *approver) markTapped(cq callbackQuery, mark string) {
+// tappedLabel is the text of the pressed button in the keyboard Telegram sent with the press.
+func tappedLabel(cq callbackQuery) string {
 	if cq.Message == nil || cq.Message.ReplyMarkup == nil {
+		return "Готово"
+	}
+	for _, row := range cq.Message.ReplyMarkup.InlineKeyboard {
+		for _, btn := range row {
+			if btn.CallbackData == cq.Data {
+				return btn.Text
+			}
+		}
+	}
+	return "Готово"
+}
+
+// markTapped replaces the tapped button's keyboard row with one button «mark» (inert, so nobody presses twice; with
+// retry the button keeps its action id so it can be pressed again). Edits go through one remembered keyboard per
+// message, under a lock, so two taps in flight on the same message do not undo each other's mark. A message whose
+// keyboard is not there is left alone.
+func (a *approver) markTapped(cq callbackQuery, mark string, retry bool) {
+	if cq.Message == nil {
 		return
 	}
-	rows := cq.Message.ReplyMarkup.InlineKeyboard
+	id := strings.TrimPrefix(cq.Data, actionPrefix)
+	a.kbMu.Lock()
+	defer a.kbMu.Unlock()
+	rows, ok := a.kb[cq.Message.MessageID]
+	if !ok {
+		if cq.Message.ReplyMarkup == nil {
+			return
+		}
+		rows = cq.Message.ReplyMarkup.InlineKeyboard
+	}
 	out := make([][]button, 0, len(rows))
 	found := false
 	for _, row := range rows {
-		tapped := ""
+		hit := false
 		for _, btn := range row {
-			if btn.CallbackData == cq.Data {
-				tapped = btn.Text
+			if btn.CallbackData == cq.Data || btn.CallbackData == noopPrefix+id {
+				hit = true
 			}
 		}
-		if tapped == "" {
+		if !hit {
 			out = append(out, row)
 			continue
 		}
 		found = true
-		out = append(out, []button{{Text: mark + " " + tapped, CallbackData: noopPrefix + strings.TrimPrefix(cq.Data, actionPrefix)}})
+		data := noopPrefix + id
+		if retry {
+			data = actionPrefix + id
+		}
+		out = append(out, []button{{Text: cutRunes(mark, maxButtonLabel), CallbackData: data}})
 	}
 	if !found {
 		return
 	}
-	if err := a.b.api("editMessageReplyMarkup", url.Values{
+	err := a.b.api("editMessageReplyMarkup", url.Values{
 		"chat_id":      {strconv.FormatInt(a.b.chatID, 10)},
 		"message_id":   {strconv.FormatInt(cq.Message.MessageID, 10)},
 		"reply_markup": {keyboard(out...)},
-	}, nil); err != nil && !editIsFinal(err) {
+	}, nil)
+	if err != nil && !editIsFinal(err) {
 		log.Print(err)
+		return
+	}
+	if len(a.kb) >= keyboardMemory {
+		a.kb = map[int64][][]button{}
+	}
+	a.kb[cq.Message.MessageID] = out
+}
+
+// ── outcomes ──────────────────────────────────────────────────────────────
+
+// outcomePoller tells the owner how a tap that was answered «Сделаю…» ended (done, or failed with the reason). Like
+// the reminder poller: at-least-once, an ack that failed is retried without sending the line twice.
+type outcomePoller struct {
+	a    *approver
+	down bool
+	sent map[string]time.Time
+}
+
+func newOutcomePoller(a *approver) *outcomePoller {
+	return &outcomePoller{a: a, sent: map[string]time.Time{}}
+}
+
+type outcome struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Text  string `json:"text"`
+}
+
+func (o outcome) valid() bool { return actionIDRe.MatchString(o.ID) && strings.TrimSpace(o.Text) != "" }
+
+func (p *outcomePoller) fetch() ([]outcome, error) {
+	code, raw, err := p.a.gateway("GET", "/bot/action-outcomes", nil)
+	if err != nil {
+		return nil, err
+	}
+	if code != http.StatusOK {
+		return nil, fmt.Errorf("/bot/action-outcomes: HTTP %d", code)
+	}
+	var body struct {
+		Outcomes []json.RawMessage `json:"outcomes"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, fmt.Errorf("/bot/action-outcomes: %w", err)
+	}
+	var out []outcome
+	for _, r := range body.Outcomes {
+		var o outcome
+		if json.Unmarshal(r, &o) == nil && o.valid() {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (p *outcomePoller) ack(id string) error {
+	code, _, err := p.a.gateway("POST", "/bot/action-outcomes/"+id+"/sent", struct{}{})
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK && code != http.StatusNotFound {
+		return fmt.Errorf("/bot/action-outcomes/%s/sent: HTTP %d", id, code)
+	}
+	return nil
+}
+
+func (p *outcomePoller) loop(interval time.Duration) {
+	for {
+		p.tick()
+		time.Sleep(interval)
+	}
+}
+
+// tick is one poll: it must never crash the bot, whatever the gateway says.
+func (p *outcomePoller) tick() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("outcomes: %v", r)
+		}
+	}()
+	os, err := p.fetch()
+	if err != nil {
+		if !p.down {
+			log.Printf("outcomes: gateway unreachable, retrying every %ds: %v", outcomePollSeconds, err)
+			p.down = true
+		}
+		return
+	}
+	p.down = false
+	now := p.a.now()
+	for id, at := range p.sent {
+		if now.Sub(at) > sentMemory {
+			delete(p.sent, id)
+		}
+	}
+	for _, o := range os {
+		if _, done := p.sent[o.ID]; !done {
+			if err := p.a.b.send(html.EscapeString(cutRunes(strings.TrimSpace(o.Text), 300))); err != nil {
+				log.Printf("outcomes: send %s: %v (not acked, offered again)", o.ID, err)
+				continue
+			}
+			p.sent[o.ID] = now
+		}
+		if err := p.ack(o.ID); err != nil {
+			log.Printf("outcomes: ack %s: %v (sent; only the ack is retried)", o.ID, err)
+			continue
+		}
+		delete(p.sent, o.ID)
 	}
 }
