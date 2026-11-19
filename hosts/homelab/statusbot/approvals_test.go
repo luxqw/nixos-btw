@@ -686,85 +686,44 @@ func TestOldPendingEntriesArePruned(t *testing.T) {
 	}
 }
 
-// ── quiet hours ───────────────────────────────────────────────────────────
+// ── no quiet hours (owner decision R3) ────────────────────────────────────
 
-func TestQuietHoursWindow(t *testing.T) {
-	q := quietHours{23 * 60, 9 * 60}
-	at := func(h, m int) time.Time { return time.Date(2026, 11, 14, h, m, 0, 0, time.UTC) }
-	for _, c := range []struct {
-		h, m int
-		want bool
-	}{{22, 59, false}, {23, 0, true}, {23, 59, true}, {0, 0, true}, {3, 30, true}, {8, 59, true}, {9, 0, false}, {12, 0, false}} {
-		if got := q.active(at(c.h, c.m)); got != c.want {
-			t.Errorf("%02d:%02d: got %v", c.h, c.m, got)
+func TestNoticesAreAnnouncedAtAnyHour(t *testing.T) {
+	for _, hm := range [][2]int{{23, 30}, {0, 0}, {3, 30}, {8, 59}, {9, 0}, {12, 0}} {
+		e := newEnv(t)
+		e.clock = time.Date(2026, 11, 15, hm[0], hm[1], 0, 0, time.UTC)
+		e.gw.add(testID, testHash, ts, nil)
+		e.ap.tick()
+		if len(e.tg.of("sendMessage")) != 1 {
+			t.Fatalf("%02d:%02d: the notice was held back", hm[0], hm[1])
 		}
 	}
-	if (quietHours{600, 600}).active(at(10, 0)) {
-		t.Error("equal bounds must mean no quiet hours")
-	}
-	day := quietHours{13 * 60, 15 * 60}
-	if !day.active(at(14, 0)) || day.active(at(15, 0)) || day.active(at(12, 59)) {
-		t.Error("a window inside one day")
-	}
 }
 
-func TestQuietHoursHoldNewNoticesUntilNine(t *testing.T) {
-	e := newEnv(t)
-	e.clock = time.Date(2026, 11, 14, 23, 30, 0, 0, time.UTC)
-	e.gw.add(testID, testHash, ts, nil)
-	e.ap.tick()
-	e.clock = time.Date(2026, 11, 15, 8, 59, 0, 0, time.UTC)
-	e.ap.tick()
-	if e.tg.count() != 0 {
-		t.Fatalf("a notice was sent in quiet hours: %v", e.tg.calls)
-	}
-	e.clock = time.Date(2026, 11, 15, 9, 0, 0, 0, time.UTC)
-	e.ap.tick()
-	if len(e.tg.of("sendMessage")) != 1 {
-		t.Fatal("the held notice was not released at 09:00")
-	}
-}
-
-func TestQuietHoursDoNotHoldEditsOrDecisions(t *testing.T) {
+func TestDecisionsAndEditsAtNightAreNotHeld(t *testing.T) {
 	e := newEnv(t)
 	n := e.gw.add(testID, testHash, ts, nil)
-	mid := e.announce(t) // noon
+	mid := e.announce(t)
 	e.clock = time.Date(2026, 11, 14, 23, 30, 0, 0, time.UTC)
 	e.gw.setState(n, "granted")
 	e.ap.tick()
 	if len(e.tg.of("editMessageText")) != 1 {
-		t.Fatal("an edit of an already announced notice was held")
+		t.Fatal("an edit of an announced notice was held")
 	}
 	e.ap.callback(cbq(testOwner, testOwner, mid, "r:"+testID+":"+testHash))
 	if e.gw.decisionCount() != 1 {
-		t.Fatal("a revoke was held in quiet hours")
+		t.Fatal("a revoke was held at night")
 	}
 }
 
-func TestHeldNoticeThatIsDecidedMeanwhileIsNeverSent(t *testing.T) {
-	e := newEnv(t)
-	e.clock = time.Date(2026, 11, 14, 23, 30, 0, 0, time.UTC)
-	n := e.gw.add(testID, testHash, ts, nil)
-	e.ap.tick()
-	e.gw.setState(n, "expired")
-	e.clock = time.Date(2026, 11, 15, 9, 1, 0, 0, time.UTC)
-	e.ap.tick()
-	if e.tg.count() != 0 {
-		t.Fatal("an expired held notice was announced")
+func TestOldQuietHoursKeysAreIgnored(t *testing.T) {
+	// A statusbot.json written before R3 may still carry them: they must not break the config or hold anything.
+	var cfg Config
+	if err := json.Unmarshal([]byte(`{"approvals":{"botUrl":"http://127.0.0.1:1","quietStart":"23:00","quietEnd":"09:00"}}`), &cfg); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestQuietHoursAreConfigurable(t *testing.T) {
-	e := newEnv(t, func(c *ApprovalsConfig) { c.QuietStart, c.QuietEnd = "12:00", "13:00" })
-	e.gw.add(testID, testHash, ts, nil)
-	e.ap.tick() // noon: now quiet
-	if e.tg.count() != 0 {
-		t.Fatal("custom quiet hours ignored")
-	}
-	e.clock = noon.Add(time.Hour)
-	e.ap.tick()
-	if len(e.tg.of("sendMessage")) != 1 {
-		t.Fatal("not released at the custom end")
+	if _, err := newApprover(&Bot{cfg: cfg}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -772,8 +731,6 @@ func TestBadConfigIsRefused(t *testing.T) {
 	for _, c := range []ApprovalsConfig{
 		{BotURL: "127.0.0.1:37743"},
 		{BotURL: "ftp://x"},
-		{BotURL: "http://127.0.0.1:1", QuietStart: "25:00"},
-		{BotURL: "http://127.0.0.1:1", QuietEnd: "9"},
 	} {
 		if _, err := newApprover(&Bot{cfg: Config{Approvals: c}}); err == nil {
 			t.Errorf("accepted %+v", c)
@@ -825,7 +782,7 @@ func TestDigestLinePendingAndQueue(t *testing.T) {
 	e := newEnv(t)
 	e.gw.queue = 200
 	e.gw.queueBody = `{"queued":5,"delivering":0,"delivered":9,"failed":0,"oldest_queued_age_seconds":72000}`
-	// Two approvals: one announced earlier (only in the state file), one held in quiet hours (owed, unannounced).
+	// Two approvals: one announced earlier (only in the state file), one not announced yet (owed).
 	e.ap.put("ap-aaaaaaaaaaaa", tracked{MessageID: 7, Hash16: testHash, State: "pending", FirstSeen: float64(noon.Add(-3 * time.Hour).Unix())})
 	e.gw.add(testID, testHash, float64(noon.Add(-30*time.Minute).Unix()), nil)
 

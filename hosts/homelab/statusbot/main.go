@@ -88,7 +88,8 @@ func main() {
 	case "serve":
 		b.serve()
 	case "digest":
-		if err := b.send(b.digest()); err != nil {
+		text, markup := b.digestMessage()
+		if err := b.sendMarkup(text, markup); err != nil {
 			log.Fatal(err)
 		}
 	default:
@@ -139,15 +140,22 @@ func (b *Bot) api(method string, form url.Values, out any) error {
 	return nil
 }
 
-func (b *Bot) send(text string) error {
+func (b *Bot) send(text string) error { return b.sendMarkup(text, "") }
+
+// sendMarkup sends text with an inline keyboard (JSON, as keyboard() builds it); "" sends none.
+func (b *Bot) sendMarkup(text, markup string) error {
 	if len(text) > 4000 {
 		text = text[:4000] + "\n…"
 	}
-	return b.api("sendMessage", url.Values{
+	form := url.Values{
 		"chat_id":    {strconv.FormatInt(b.chatID, 10)},
 		"text":       {text},
 		"parse_mode": {"HTML"},
-	}, nil)
+	}
+	if markup != "" {
+		form.Set("reply_markup", markup)
+	}
+	return b.api("sendMessage", form, nil)
 }
 
 var commands = [][2]string{
@@ -204,6 +212,9 @@ type callbackQuery struct {
 		Chat      struct {
 			ID int64 `json:"id"`
 		} `json:"chat"`
+		ReplyMarkup *struct {
+			InlineKeyboard [][]button `json:"inline_keyboard"`
+		} `json:"reply_markup"`
 	} `json:"message"`
 	Data string `json:"data"`
 }
@@ -243,9 +254,18 @@ func (b *Bot) dispatch(ap *approver, u update) {
 	if u.Message == nil || u.Message.Chat.ID != b.chatID {
 		return
 	}
-	if err := b.send(b.handle(u.Message.Text)); err != nil {
+	text, markup := b.reply(u.Message.Text)
+	if err := b.sendMarkup(text, markup); err != nil {
 		log.Print(err)
 	}
+}
+
+// reply is the answer to a chat message: the text and an optional inline keyboard (only the digest has one).
+func (b *Bot) reply(text string) (string, string) {
+	if f := strings.Fields(text); len(f) > 0 && strings.TrimPrefix(strings.SplitN(f[0], "@", 2)[0], "/") == "digest" {
+		return b.digestMessage()
+	}
+	return b.handle(text), ""
 }
 
 func (b *Bot) handle(text string) string {
@@ -373,10 +393,8 @@ func (b *Bot) backupNow() string {
 		"\nAsk /backups in a while; failures arrive here on their own."
 }
 
+// digest is the digest text alone (`statusbot print`); digestMessage (digest.go) also returns the keyboard.
 func (b *Bot) digest() string {
-	s := "☀️ <b>Good morning</b>\n\n" + b.status() + "\n\n" + b.backups()
-	if line := b.approvalsLine(); line != "" {
-		s += "\n" + line
-	}
-	return s
+	text, _ := b.digestMessage()
+	return text
 }
