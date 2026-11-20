@@ -1121,6 +1121,73 @@ in {
     noDisplay = true;
   };
 
+  # Local chat model: llama.cpp (Vulkan build; the CUDA one is not in the binary cache) serving its web UI on
+  # 127.0.0.1:8080. Not started at login, since the model holds ~6 GB of VRAM: the "Локальный чат" launcher starts it and
+  # opens the UI, its "Остановить" action frees the GPU. The GGUF is downloaded by hand into ~/.local/share/llm/models.
+  # Sampling is the model card's non-thinking (instruct) preset.
+  # Rollback: systemctl --user stop llm-chat; rm -r ~/.local/share/llm (the model).
+  systemd.user.services.llm-chat = {
+    Unit.Description = "Local LLM chat (llama.cpp web UI)";
+    Service = {
+      ExecStart = lib.escapeShellArgs [
+        (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
+        "--model"
+        "%h/.local/share/llm/models/Qwen3.5-9B-Defiant-Fable-IQ4_XS.gguf"
+        "--alias"
+        "fable-9b"
+        "--host"
+        "127.0.0.1"
+        "--port"
+        "8080"
+        "--ctx-size"
+        "16384"
+        "--parallel"
+        "1"
+        # --fit misjudges free VRAM under PRIME sync (it left every layer on the CPU, 4.5 tok/s). 24 of 32 layers on the
+        # GPU measured ~17 tok/s with ~0.7 GB of VRAM to spare beside the desktop; 28 fails to allocate.
+        "--fit"
+        "off"
+        "--n-gpu-layers"
+        "24"
+        "--reasoning"
+        "off"
+        "--temp"
+        "0.7"
+        "--top-p"
+        "0.8"
+        "--top-k"
+        "20"
+        "--min-p"
+        "0"
+        "--presence-penalty"
+        "1.5"
+      ];
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+  };
+
+  xdg.desktopEntries.llm-chat = let
+    open = pkgs.writeShellScript "llm-chat-open" ''
+      systemctl --user start llm-chat.service
+      for _ in $(seq 120); do
+        ${lib.getExe pkgs.curl} -sf http://127.0.0.1:8080/health >/dev/null && break
+        sleep 1
+      done
+      exec xdg-open http://127.0.0.1:8080
+    '';
+  in {
+    name = "Локальный чат";
+    comment = "Локальная модель через llama.cpp";
+    exec = "${open}";
+    icon = "utilities-terminal";
+    categories = ["Utility"];
+    actions.stop = {
+      name = "Остановить";
+      exec = "systemctl --user stop llm-chat.service";
+    };
+  };
+
   xdg.configFile."nvim" = {
     source = config.lib.file.mkOutOfStoreSymlink "/etc/nixos/dotfiles/nvim";
     force = true;
