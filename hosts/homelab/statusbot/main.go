@@ -6,6 +6,9 @@
 //	statusbot digest CONFIG   send the digest once (run by a timer)
 //	statusbot questions CONFIG  send the open owner questions once (18:00 timer; nothing when none are open)
 //	statusbot print  CONFIG   print the digest to stdout, for testing
+//
+// serve also runs the pollers that need no timer: reminders (reminders.go), how queued taps ended (digest.go), urgent
+// owner questions (questions.go), «пока тебя не было» and legion notices (away.go), and reports the owner's activity.
 package main
 
 import (
@@ -192,6 +195,8 @@ func (b *Bot) serve() {
 		go newReminderPoller(ap).loop(remindPollSeconds * time.Second) // T2.3: time reminders, same botUrl
 		go newOutcomePoller(ap).loop(outcomePollSeconds * time.Second) // T2.4a: how a queued tap ended, same botUrl
 		go newUrgentPoller(ap).loop(urgentPollSeconds * time.Second)   // T2.4c: urgent owner questions, same botUrl
+		go newAwayPoller(ap).loop(awayPollSeconds * time.Second)       // T2.4d: «пока тебя не было», same botUrl
+		go newNoticePoller(ap).loop(noticePollSeconds * time.Second)   // T2.4d: provider / disk notices from legion, same botUrl
 	}
 
 	offset := 0
@@ -252,6 +257,7 @@ func (b *Bot) getUpdates(offset, timeout int) ([]update, error) {
 func (b *Bot) dispatch(ap *approver, u update) {
 	if u.CallbackQuery != nil {
 		if ap != nil {
+			ap.noteTapActivity(*u.CallbackQuery) // T2.4d: the owner is here (fire and forget)
 			ap.callback(*u.CallbackQuery)
 		} else if err := b.answerCallback(u.CallbackQuery.ID, ""); err != nil {
 			log.Print(err)
@@ -260,6 +266,9 @@ func (b *Bot) dispatch(ap *approver, u update) {
 	}
 	if u.Message == nil || u.Message.Chat.ID != b.chatID {
 		return
+	}
+	if ap != nil {
+		ap.noteActivity("message") // T2.4d: the owner is here (fire and forget)
 	}
 	text, markup := b.reply(u.Message.Text)
 	if err := b.sendMarkup(text, markup); err != nil {
