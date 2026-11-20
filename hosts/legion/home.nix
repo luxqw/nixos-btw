@@ -1122,10 +1122,9 @@ in {
   };
 
   # Local chat model: llama.cpp (Vulkan build; the CUDA one is not in the binary cache) serving its web UI on
-  # 127.0.0.1:8080. Not started at login, since the model holds ~6 GB of VRAM: the "Локальный чат" launcher starts it and
-  # opens the UI, its "Остановить" action frees the GPU. The GGUF is downloaded by hand into ~/.local/share/llm/models.
-  # Sampling is the model card's non-thinking (instruct) preset.
-  # Rollback: systemctl --user stop llm-chat; rm -r ~/.local/share/llm (the model).
+  # 127.0.0.1:8091. Not started at login, since the model holds ~5 GB of VRAM: the "Local LLM" launcher entry starts it
+  # and opens the UI, "Stop Local LLM" frees the GPU, and llm-chat-idle stops it after 20 minutes without a request.
+  # The GGUF is downloaded by hand into ~/.local/share/llm/models. Sampling is the model card's non-thinking preset.
   systemd.user.services.llm-chat = {
     Unit.Description = "Local LLM chat (llama.cpp web UI)";
     Service = {
@@ -1138,17 +1137,18 @@ in {
         "--host"
         "127.0.0.1"
         "--port"
-        "8080"
+        "8091"
+        "--metrics"
         "--ctx-size"
         "16384"
         "--parallel"
         "1"
-        # --fit misjudges free VRAM under PRIME sync (it left every layer on the CPU, 4.5 tok/s). 24 of 32 layers on the
-        # GPU measured ~17 tok/s with ~0.7 GB of VRAM to spare beside the desktop; 28 fails to allocate.
+        # --fit misjudges free VRAM under PRIME sync (it left every layer on the CPU, 4.5 tok/s). 24 of 32 layers ran
+        # out of VRAM mid-reply once a browser was open; 20 measured 13 tok/s with ~1.1 GB to spare.
         "--fit"
         "off"
         "--n-gpu-layers"
-        "24"
+        "20"
         "--reasoning"
         "off"
         "--temp"
@@ -1167,25 +1167,52 @@ in {
     };
   };
 
-  xdg.desktopEntries.llm-chat = let
-    open = pkgs.writeShellScript "llm-chat-open" ''
+  systemd.user.services.llm-chat-idle = {
+    Unit = {
+      Description = "Stop llm-chat after 20 idle minutes";
+      BindsTo = ["llm-chat.service"];
+      After = ["llm-chat.service"];
+    };
+    Service = {
+      Environment = ["PATH=${lib.makeBinPath [pkgs.curl pkgs.gnugrep pkgs.systemd pkgs.coreutils]}"];
+      ExecStart = pkgs.writeShellScript "llm-chat-idle" ''
+        last="" idle=0
+        while sleep 60; do
+          m=$(curl -sf http://127.0.0.1:8091/metrics) || continue
+          cur=$(grep -E '^llamacpp:(prompt_tokens_total|tokens_predicted_total|requests_processing) ' <<<"$m")
+          if [ "$cur" = "$last" ] && ! grep -q '^llamacpp:requests_processing [1-9]' <<<"$m"; then
+            idle=$((idle + 1))
+          else
+            idle=0 last=$cur
+          fi
+          [ "$idle" -ge 20 ] && exec systemctl --user stop llm-chat.service
+        done
+      '';
+    };
+    Install.WantedBy = ["llm-chat.service"];
+  };
+
+  xdg.desktopEntries.llm-chat = {
+    name = "Local LLM";
+    comment = "Fable 9B via llama.cpp";
+    exec = "${pkgs.writeShellScript "llm-chat-open" ''
       systemctl --user start llm-chat.service
       for _ in $(seq 120); do
-        ${lib.getExe pkgs.curl} -sf http://127.0.0.1:8080/health >/dev/null && break
+        ${lib.getExe pkgs.curl} -sf http://127.0.0.1:8091/health >/dev/null && break
         sleep 1
       done
-      exec xdg-open http://127.0.0.1:8080
-    '';
-  in {
-    name = "Локальный чат";
-    comment = "Локальная модель через llama.cpp";
-    exec = "${open}";
+      exec xdg-open http://127.0.0.1:8091
+    ''}";
     icon = "utilities-terminal";
     categories = ["Utility"];
-    actions.stop = {
-      name = "Остановить";
-      exec = "systemctl --user stop llm-chat.service";
-    };
+  };
+
+  xdg.desktopEntries.llm-chat-stop = {
+    name = "Stop Local LLM";
+    comment = "Unload the model and free the GPU";
+    exec = "systemctl --user stop llm-chat.service";
+    icon = "process-stop";
+    categories = ["Utility"];
   };
 
   xdg.configFile."nvim" = {
