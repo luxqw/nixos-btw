@@ -5,7 +5,9 @@
 //
 // SP: local REST API on 127.0.0.1:3876 (it can list projects and tags but not
 // create them; missing tags are made through SP's short syntax, see main()).
-// T3: read = GET /api/orchestration/threads/:id/bounded (projection.thread.archivedAt / settledAt; either means closed),
+// T3: read = GET /api/orchestration/threads/:id/bounded (projection.thread.archivedAt / settledAt; either means the thread is
+// no longer active; sp-sync never closes a record or an SP task because of it: work closes only when the owner says so, by
+// marking the SP task done or by tapping "close" in Telegram, which writes line 3 of the record),
 // write = WebSocket RPC `orchestration.dispatchCommand` {type: "thread.archive"},
 // both with a short-lived bearer session issued by the local `t3 auth session issue`.
 import fs from "node:fs";
@@ -302,7 +304,7 @@ class T3 {
   headers() {
     return {authorization: `Bearer ${this.session.token}`, "x-t3-orchestration-protocol": "2", accept: "application/json"};
   }
-  // true = archived, false = active, null = unknown (not ours, missing, server down)
+  // true = archived or settled, false = active, null = unknown (not ours, missing, server down)
   // fresh=true bypasses the per-run cache.
   async archived(th, {fresh = false} = {}) {
     if (!th?.id) return null;
@@ -319,7 +321,7 @@ class T3 {
       else {
         const j = await r.json();
         const t = j?.projection?.thread;
-        if (t && "archivedAt" in t) value = Boolean(t.archivedAt || t.settledAt); // archived or settled = closed
+        if (t && "archivedAt" in t) value = Boolean(t.archivedAt || t.settledAt); // archived or settled = no need to archive it again
       }
     } catch (e) {
       log(`T3 thread read ${th.id.slice(0, 24)}: ${e.message}`);
@@ -555,8 +557,6 @@ async function sync(sp, t3) {
       const st = (state.units[u.key] ||= {});
       st.missing = 0;
       let task = tasksByKey.get(u.key);
-      // A done record is no longer a candidate for rule 3: after a reopen the thread must be seen active again.
-      if (rec.state === "done") delete st.threadActive;
       const desiredTagNames = rec.state === "waiting-owner" ? [TAG_WAITING] : rec.state === "partially-applied" ? [TAG_PARTIAL] : rec.state === "active" ? [ownerIsNext(rec) ? TAG_WAITING : TAG_ACTIVE] : [];
       const desiredTagIds = desiredTagNames
         .map((n) => {
@@ -567,11 +567,6 @@ async function sync(sp, t3) {
         .filter(Boolean);
       const projId = u.root.project ? projectId(u.root.project) : undefined;
       if (u.root.project && !projId) warnOnce(`proj:${u.root.project}`, `SP project "${u.root.project}" does not exist: its tasks stay in the Inbox until you create it in SP`);
-
-      // Thread state (only for records that are not done).
-      let threadArchived = null;
-      if (rec.state !== "done" && rec.thread?.id) threadArchived = await t3.archived(rec.thread);
-      if (threadArchived === false && rec.thread) st.threadActive = rec.thread.id;
 
       if (!task) {
         if (rec.state === "done") {
@@ -617,7 +612,6 @@ async function sync(sp, t3) {
           st.recState = "done";
           st.seenOpen = false;
           st.closedBy = "owner";
-          delete st.threadActive;
         } else {
           stats.closed++;
           if (rec.thread?.id && (await t3.archived(rec.thread)) === false) plan(`archive T3 thread ${rec.thread.id.slice(0, 40)}`);
@@ -634,36 +628,7 @@ async function sync(sp, t3) {
         st.seenOpen = false;
         continue;
       }
-      // 3. Current T3 thread archived by the owner while the record is not done.
-      if (!first && threadArchived === true && st.threadActive === rec.thread.id) {
-        plan(`close record ${rec.file}: T3 thread archived or settled -> line 3 "closed by owner: thread archived or settled in T3"`);
-        if (!DRY) {
-          // Re-parse the record and re-check T3 for the thread it names now; an agent may have switched Thread:.
-          const fresh = parseRecord(rec.file);
-          if (!fresh || fresh.state !== rec.state || fresh.thread?.link !== rec.thread.link || (await t3.archived(fresh.thread, {fresh: true})) !== true) {
-            log(`${rec.file} or its thread changed since it was read; closure retried next run`);
-            continue;
-          }
-          const reason = "closed by owner: thread archived or settled in T3";
-          if (closeRecord(rec, reason) === "changed") {
-            log(`${rec.file} changed since it was read; closure retried next run`);
-            continue;
-          }
-          stats.closed++;
-          if (!task.isDone) {
-            plan(`mark SP task done "${task.title}" (thread archived)`);
-            await markSpDone(task, st);
-          }
-          st.recState = "done";
-          st.seenOpen = false;
-          st.closedBy = "sp-sync";
-          delete st.threadActive;
-        } else {
-          stats.closed++;
-          if (!task.isDone) plan(`mark SP task done "${task.title}" (thread archived)`);
-        }
-        continue;
-      }
+      // 3. Settling or archiving the thread closes nothing (the owner closes work explicitly: done in SP, or a tap in Telegram).
       // 4. Record reopened (or back after a deletion) after sp-sync closed the task: reopen it.
       if (task.isDone && (st.recState === "done" || st.closedBy === "sp-sync")) {
         plan(`reopen SP task "${task.title}" (record is not done) <- ${rec.file}`);
