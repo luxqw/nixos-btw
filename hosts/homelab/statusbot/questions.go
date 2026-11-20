@@ -3,12 +3,13 @@ package main
 // Owner questions (dispatcher T2.4c). An agent asks the owner a question with 2-4 option buttons (`work ask`); the
 // dispatcher gateway keeps the open ones from its cache of legion and statusbot only shows them:
 //
-//	statusbot questions CONFIG   (statusbot-questions.timer, 18:00): one message with every open question and its
-//	                             option buttons; nothing is sent when no question is open
+//	statusbot questions CONFIG   (statusbot-questions.timer, 18:00): every open question with its option buttons, as
+//	                             many messages as the gateway pages them into (8 questions each: ?page=N, `pages`);
+//	                             nothing is sent when no question is open
 //	serve: the urgent poller     every urgentPollSeconds it reads /bot/questions/urgent, sends each urgent question as
 //	                             its own message with buttons at once, and acks it
 //
-//	GET  {botUrl}/bot/questions          {"text","buttons":[{"label","action_id","row"}],"empty","count",...}
+//	GET  {botUrl}/bot/questions[?page=N] {"text","buttons":[{"label","action_id","row"}],"empty","count","page","pages",...}
 //	GET  {botUrl}/bot/questions/urgent   {"questions":[{"id","text","buttons":[...]}]}
 //	POST {botUrl}/bot/questions/<id>/sent {}   the ack, after the message went out
 //
@@ -40,6 +41,9 @@ const (
 	// maxQuestionRows bounds the keyboard of a batch (Telegram allows 100 buttons; the gateway sends at most 8
 	// questions of 4 options).
 	maxQuestionRows = 40
+	// maxQuestionPages bounds the 18:00 loop (8 questions a page; the gateway's snapshot carries at most 20 open
+	// questions, so three pages are the real maximum).
+	maxQuestionPages = 6
 )
 
 var questionIDRe = regexp.MustCompile(`^q-[0-9a-f]{8}$`)
@@ -49,6 +53,8 @@ type gatewayQuestions struct {
 	Buttons []digestButton `json:"buttons"`
 	Empty   bool           `json:"empty"`
 	Count   int            `json:"count"`
+	Page    int            `json:"page"`
+	Pages   int            `json:"pages"`
 }
 
 type urgentQuestion struct {
@@ -61,18 +67,22 @@ func (u urgentQuestion) valid() bool {
 	return questionIDRe.MatchString(u.ID) && strings.TrimSpace(u.Text) != ""
 }
 
-// fetchQuestions reads the 18:00 batch.
-func (a *approver) fetchQuestions() (*gatewayQuestions, error) {
-	code, raw, err := a.gatewayVia(a.slow, "GET", "/bot/questions", nil)
+// fetchQuestions reads one page (0-based) of the 18:00 batch.
+func (a *approver) fetchQuestions(page int) (*gatewayQuestions, error) {
+	path := "/bot/questions"
+	if page > 0 {
+		path += "?page=" + strconv.Itoa(page)
+	}
+	code, raw, err := a.gatewayVia(a.slow, "GET", path, nil)
 	if err != nil {
 		return nil, err
 	}
 	if code != http.StatusOK {
-		return nil, fmt.Errorf("/bot/questions: HTTP %d", code)
+		return nil, fmt.Errorf("%s: HTTP %d", path, code)
 	}
 	var q gatewayQuestions
 	if err := json.Unmarshal(raw, &q); err != nil {
-		return nil, fmt.Errorf("/bot/questions: %w", err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &q, nil
 }
@@ -92,24 +102,27 @@ func questionsText(text string) string {
 	return strings.Join(out, "\n")
 }
 
-// questionsMessage is the 18:00 message: the HTML text and the keyboard JSON. ok is false when there is nothing to
-// send (no open question, or no button the gateway could issue: a message without a way to answer is no use).
-func (a *approver) questionsMessage() (text, markup string, ok bool, err error) {
-	q, err := a.fetchQuestions()
+// questionsMessage is one 18:00 message (page 0-based): the HTML text, the keyboard JSON and how many pages the
+// gateway has. ok is false when there is nothing to send on that page (no open question, or no button the gateway
+// could issue: a message without a way to answer is no use).
+func (a *approver) questionsMessage(page int) (text, markup string, pages int, ok bool, err error) {
+	q, err := a.fetchQuestions(page)
 	if err != nil {
-		return "", "", false, err
+		return "", "", 0, false, err
 	}
 	if q.Empty || strings.TrimSpace(q.Text) == "" {
-		return "", "", false, nil
+		return "", "", q.Pages, false, nil
 	}
 	markup = buttonsKeyboard(q.Buttons, maxQuestionRows)
 	if markup == "" {
-		return "", "", false, nil
+		return "", "", q.Pages, false, nil
 	}
-	return questionsText(q.Text), markup, true, nil
+	return questionsText(q.Text), markup, q.Pages, true, nil
 }
 
-// sendQuestions is `statusbot questions`: it sends the batch, or nothing.
+// sendQuestions is `statusbot questions`: it sends the batch, one message per gateway page, or nothing. A page that
+// is empty (answered meanwhile) is skipped; a page that fails after earlier ones went out is an error (the unit's
+// OnFailure tells the owner) and the pages already sent are not repeated.
 func (b *Bot) sendQuestions() error {
 	if b.cfg.Approvals.BotURL == "" {
 		return fmt.Errorf("questions: approvals.botUrl is not set")
@@ -118,15 +131,26 @@ func (b *Bot) sendQuestions() error {
 	if err != nil {
 		return err
 	}
-	text, markup, ok, err := a.questionsMessage()
-	if err != nil {
-		return fmt.Errorf("questions: gateway: %w", err)
+	sentAny := false
+	for page := 0; page < maxQuestionPages; page++ {
+		text, markup, pages, ok, err := a.questionsMessage(page)
+		if err != nil {
+			return fmt.Errorf("questions: gateway (page %d): %w", page+1, err)
+		}
+		if ok {
+			if err := b.sendMarkup(text, markup); err != nil {
+				return err
+			}
+			sentAny = true
+		}
+		if page+1 >= pages {
+			break
+		}
 	}
-	if !ok {
+	if !sentAny {
 		log.Print("questions: nothing to send")
-		return nil
 	}
-	return b.sendMarkup(text, markup)
+	return nil
 }
 
 // ── urgent ────────────────────────────────────────────────────────────────
