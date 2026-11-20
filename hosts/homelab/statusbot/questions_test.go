@@ -18,7 +18,10 @@ import (
 type fakeQGW struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
-	batch   string // JSON body of GET /bot/questions
+	batch   string   // JSON body of GET /bot/questions
+	pages   []string // when set: the JSON body per page (GET /bot/questions?page=N); pageErr[N] makes that page an HTTP code
+	pageErr map[int]int
+	asked   []string // the raw queries of the batch GETs
 	urgent  []map[string]any
 	sent    map[string]bool
 	acks    []string
@@ -45,8 +48,23 @@ func newFakeQGW(t *testing.T) *fakeQGW {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/bot/questions":
 			g.gets++
+			g.asked = append(g.asked, r.URL.RawQuery)
 			if g.getCode != 0 {
 				w.WriteHeader(g.getCode)
+				return
+			}
+			if len(g.pages) > 0 {
+				page := 0
+				fmt.Sscanf(r.URL.Query().Get("page"), "%d", &page)
+				if code := g.pageErr[page]; code != 0 {
+					w.WriteHeader(code)
+					return
+				}
+				if page < len(g.pages) {
+					fmt.Fprint(w, g.pages[page])
+				} else {
+					fmt.Fprint(w, `{"text":"","buttons":[],"empty":true,"count":0,"page":99,"pages":0}`)
+				}
 				return
 			}
 			fmt.Fprint(w, g.batch)
@@ -401,4 +419,67 @@ func mustRead(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func pageBody(n, page, pages int, ids ...string) string {
+	var buttons []string
+	for i, id := range ids {
+		buttons = append(buttons, fmt.Sprintf(`{"label":"%d. Да","action_id":"%s","row":%d}`, i+1, id, i+1))
+	}
+	return fmt.Sprintf(`{"text":"Вопросы к тебе: %d (%d/%d)\n1) q","buttons":[%s],"empty":false,"count":%d,"page":%d,"pages":%d}`,
+		n, page+1, pages, strings.Join(buttons, ","), n, page, pages)
+}
+
+func TestQuestionsOneshotSendsEveryPageTheGatewayHas(t *testing.T) {
+	e := newQEnv(t)
+	e.gw.pages = []string{pageBody(19, 0, 3, "aaaaaaaaaaa1"), pageBody(19, 1, 3, "aaaaaaaaaaa2"), pageBody(19, 2, 3, "aaaaaaaaaaa3")}
+	if err := e.bot.sendQuestions(); err != nil {
+		t.Fatal(err)
+	}
+	sends := e.tg.of("sendMessage")
+	if len(sends) != 3 {
+		t.Fatalf("want three messages, got %d", len(sends))
+	}
+	for i, s := range sends {
+		if want := fmt.Sprintf("(%d/3)", i+1); !strings.Contains(s.Form.Get("text"), want) {
+			t.Fatalf("message %d: %q", i, s.Form.Get("text"))
+		}
+	}
+	if got := strings.Join(e.gw.asked, "|"); got != "|page=1|page=2" {
+		t.Fatalf("queries: %q", got)
+	}
+}
+
+func TestQuestionsOneshotSkipsAPageThatEmptiedMeanwhileAndStopsAtThePageLimit(t *testing.T) {
+	e := newQEnv(t)
+	empty := `{"text":"","buttons":[],"empty":true,"count":1,"page":1,"pages":3}`
+	e.gw.pages = []string{pageBody(9, 0, 3, "aaaaaaaaaaa1"), empty, pageBody(9, 2, 3, "aaaaaaaaaaa3")}
+	if err := e.bot.sendQuestions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.tg.of("sendMessage")); n != 2 {
+		t.Fatalf("want the two non-empty pages, got %d", n)
+	}
+	e = newQEnv(t)
+	endless := pageBody(99, 0, 1000, "aaaaaaaaaaa1")
+	e.gw.pages = []string{endless, endless, endless, endless, endless, endless, endless, endless}
+	if err := e.bot.sendQuestions(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.tg.of("sendMessage")); n != maxQuestionPages {
+		t.Fatalf("a gateway that claims 1000 pages is cut at %d, sent %d", maxQuestionPages, n)
+	}
+}
+
+func TestQuestionsOneshotFailsLoudWhenALaterPageFailsAndDoesNotResendEarlierPages(t *testing.T) {
+	e := newQEnv(t)
+	e.gw.pages = []string{pageBody(10, 0, 2, "aaaaaaaaaaa1"), pageBody(10, 1, 2, "aaaaaaaaaaa2")}
+	e.gw.pageErr = map[int]int{1: 500}
+	err := e.bot.sendQuestions()
+	if err == nil || !strings.Contains(err.Error(), "page 2") || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("want an error naming page 2, got %v", err)
+	}
+	if n := len(e.tg.of("sendMessage")); n != 1 {
+		t.Fatalf("the first page went out once, got %d", n)
+	}
 }
