@@ -234,6 +234,9 @@ type callbackQuery struct {
 type update struct {
 	UpdateID int `json:"update_id"`
 	Message  *struct {
+		From struct {
+			ID int64 `json:"id"`
+		} `json:"from"`
 		Chat struct {
 			ID int64 `json:"id"`
 		} `json:"chat"`
@@ -268,7 +271,7 @@ func (b *Bot) dispatch(ap *approver, u update) {
 		return
 	}
 	if ap != nil {
-		ap.noteActivity("message") // T2.4d: the owner is here (fire and forget)
+		ap.noteMessageActivity(u.Message.From.ID) // T2.4d: the owner is here (fire and forget)
 	}
 	text, markup := b.reply(u.Message.Text)
 	if err := b.sendMarkup(text, markup); err != nil {
