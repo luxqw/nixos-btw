@@ -533,6 +533,8 @@
     };
   };
 in {
+  imports = [./agent-switch-test.nix];
+
   options.agentSwitch = {
     repo = lib.mkOption {
       type = lib.types.str;
