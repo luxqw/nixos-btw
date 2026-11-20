@@ -43,7 +43,7 @@ const (
 	digestTimeout = 40 * time.Second
 	// tapTimeout is above the gateway's own bound on a tap (8 s: then it answers «Уже делаю» and goes on).
 	tapTimeout     = 15 * time.Second
-	maxDigestRows  = 8
+	maxDigestRows  = 12
 	maxDigestCols  = 2
 	maxButtonLabel = 40
 	// maxMessageLines is one phone screen: every line of the whole message, greeting and own lines included.
@@ -98,7 +98,10 @@ func (a *approver) fetchDigest(maxLines int) (*gatewayDigest, error) {
 
 // digestKeyboard turns the gateway's buttons into an inline keyboard: buttons with the same row share a keyboard
 // row, in the gateway's order. A button with a malformed id is dropped (it could not be sent as callback data).
-func digestKeyboard(buttons []digestButton) string {
+func digestKeyboard(buttons []digestButton) string { return buttonsKeyboard(buttons, maxDigestRows) }
+
+// buttonsKeyboard is digestKeyboard with the row cap as a parameter (a batch of questions has more rows than the digest).
+func buttonsKeyboard(buttons []digestButton, maxRows int) string {
 	var rows [][]button
 	var lastRow = -1
 	for _, b := range buttons {
@@ -108,7 +111,7 @@ func digestKeyboard(buttons []digestButton) string {
 		btn := button{Text: cutRunes(strings.TrimSpace(b.Label), maxButtonLabel), CallbackData: actionPrefix + b.ActionID}
 		if n := len(rows); n > 0 && b.Row == lastRow && len(rows[n-1]) < maxDigestCols {
 			rows[n-1] = append(rows[n-1], btn)
-		} else if n < maxDigestRows {
+		} else if n < maxRows {
 			rows = append(rows, []button{btn})
 		} else {
 			continue
@@ -311,19 +314,27 @@ func (a *approver) runTap(cq callbackQuery, id string) {
 		OK         bool   `json:"ok"`
 		StatusText string `json:"status_text"`
 		State      string `json:"state"`
+		// Mark replaces the pressed button's own label (a question: «Ответ: Да»); Siblings are the other buttons of the
+		// same decision (the other options of a question), which go away with it.
+		Mark     string   `json:"mark"`
+		Siblings []string `json:"siblings"`
 	}
 	_ = json.Unmarshal(raw, &res)
 	text := strings.TrimSpace(res.StatusText)
 	if text == "" {
 		text = "Не получилось"
 	}
+	label := strings.TrimSpace(res.Mark)
+	if label == "" {
+		label = tappedLabel(cq)
+	}
 	switch res.State {
 	case "done":
-		a.markTapped(cq, "✅ "+tappedLabel(cq), false)
+		a.markTapped(cq, "✅ "+label, false, res.Siblings...)
 	case "queued":
-		a.markTapped(cq, "🕓 "+tappedLabel(cq), false)
+		a.markTapped(cq, "🕓 "+label, false, res.Siblings...)
 	case "running":
-		a.markTapped(cq, "⏳ "+tappedLabel(cq), false)
+		a.markTapped(cq, "⏳ "+label, false, res.Siblings...)
 	default: // failed, blocked, unknown, expired: the row says why
 		a.markTapped(cq, "⚠️ "+text, false)
 	}
@@ -348,7 +359,7 @@ func tappedLabel(cq callbackQuery) string {
 // retry the button keeps its action id so it can be pressed again). Edits go through one remembered keyboard per
 // message, under a lock, so two taps in flight on the same message do not undo each other's mark. A message whose
 // keyboard is not there is left alone.
-func (a *approver) markTapped(cq callbackQuery, mark string, retry bool) {
+func (a *approver) markTapped(cq callbackQuery, mark string, retry bool, siblings ...string) {
 	if cq.Message == nil {
 		return
 	}
@@ -364,15 +375,25 @@ func (a *approver) markTapped(cq callbackQuery, mark string, retry bool) {
 	}
 	out := make([][]button, 0, len(rows))
 	found := false
+	sib := map[string]bool{}
+	for _, s := range siblings {
+		if actionIDRe.MatchString(s) {
+			sib[actionPrefix+s], sib[noopPrefix+s] = true, true
+		}
+	}
 	for _, row := range rows {
-		hit := false
+		hit, sibling := false, false
 		for _, btn := range row {
 			if btn.CallbackData == cq.Data || btn.CallbackData == noopPrefix+id {
 				hit = true
+			} else if sib[btn.CallbackData] {
+				sibling = true
 			}
 		}
 		if !hit {
-			out = append(out, row)
+			if !sibling { // a row of the same decision goes away with the pressed button
+				out = append(out, row)
+			}
 			continue
 		}
 		found = true

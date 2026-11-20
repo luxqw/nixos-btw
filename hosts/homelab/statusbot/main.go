@@ -4,6 +4,7 @@
 //
 //	statusbot serve  CONFIG   long-poll Telegram, answer commands, announce approvals
 //	statusbot digest CONFIG   send the digest once (run by a timer)
+//	statusbot questions CONFIG  send the open owner questions once (18:00 timer; nothing when none are open)
 //	statusbot print  CONFIG   print the digest to stdout, for testing
 package main
 
@@ -64,7 +65,7 @@ type Bot struct {
 
 func main() {
 	if len(os.Args) != 3 {
-		log.Fatal("usage: statusbot serve|digest|print CONFIG")
+		log.Fatal("usage: statusbot serve|digest|questions|print CONFIG")
 	}
 	raw, err := os.ReadFile(os.Args[2])
 	if err != nil {
@@ -90,6 +91,10 @@ func main() {
 	case "digest":
 		text, markup := b.digestMessage()
 		if err := b.sendMarkup(text, markup); err != nil {
+			log.Fatal(err)
+		}
+	case "questions":
+		if err := b.sendQuestions(); err != nil {
 			log.Fatal(err)
 		}
 	default:
@@ -186,6 +191,7 @@ func (b *Bot) serve() {
 		go ap.loop()
 		go newReminderPoller(ap).loop(remindPollSeconds * time.Second) // T2.3: time reminders, same botUrl
 		go newOutcomePoller(ap).loop(outcomePollSeconds * time.Second) // T2.4a: how a queued tap ended, same botUrl
+		go newUrgentPoller(ap).loop(urgentPollSeconds * time.Second)   // T2.4c: urgent owner questions, same botUrl
 	}
 
 	offset := 0
