@@ -269,6 +269,9 @@ in {
     ./vpn-digest.nix # 5.3b: daily VPN digest runner (claude -p under user vpn-digest; needs the vpn-digest-*.age secrets)
   ];
 
+  # 5.3b cutover 2026-11-21: homelab sends the daily VPN digest; the laptop's T3 schedule is paused (kept as a fallback).
+  services.vpn-digest.timer.enable = true;
+
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
   # nix daemon; see modules/agent-nix-trust.nix and hosts/legion/agent-switch.nix). Legion trusts
   # this host's store twice: the remote builder (lux@homelab) and the harmonia signature
