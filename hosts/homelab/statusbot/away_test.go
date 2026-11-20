@@ -150,14 +150,21 @@ func newAEnv(t *testing.T) *aEnv {
 	return e
 }
 
-func messageFrom(chat int64, text string) update {
+func messageFrom(chat int64, text string) update { return messageBy(testOwner, chat, text) }
+
+// messageBy is a message typed by `from` in `chat`.
+func messageBy(from, chat int64, text string) update {
 	var u update
 	u.Message = &struct {
+		From struct {
+			ID int64 `json:"id"`
+		} `json:"from"`
 		Chat struct {
 			ID int64 `json:"id"`
 		} `json:"chat"`
 		Text string `json:"text"`
 	}{Text: text}
+	u.Message.From.ID = from
 	u.Message.Chat.ID = chat
 	return u
 }
@@ -197,6 +204,7 @@ func TestOwnerMessageAndTapAreReported(t *testing.T) {
 func TestOnlyTheOwnersOwnActivityCounts(t *testing.T) {
 	e := newAEnv(t)
 	e.bot.dispatch(e.ap, messageFrom(testOwner+1, "/help")) // another chat: ignored altogether
+	e.bot.dispatch(e.ap, messageBy(999, testOwner, "/help")) // another member of the owner's chat: answered, not activity
 	e.bot.dispatch(e.ap, tapFrom(999, testOwner, "noop:x")) // not the owner
 	e.bot.dispatch(e.ap, tapFrom(testOwner, 999, "noop:x")) // not the owner's chat
 	e.ap.wg.Wait()

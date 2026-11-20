@@ -81,6 +81,14 @@ func (a *approver) noteActivity(kind string) {
 	}()
 }
 
+// noteMessageActivity reports a message in the owner's chat, but only the owner's own (the same From check as a tap):
+// in a group chat anyone else's message is not the owner showing up.
+func (a *approver) noteMessageActivity(from int64) {
+	if from == a.owner {
+		a.noteActivity("message")
+	}
+}
+
 // noteTapActivity reports a button press, but only the owner's own in the owner's chat (the same rule as a digest tap).
 func (a *approver) noteTapActivity(cq callbackQuery) {
 	if cq.From.ID == a.owner && cq.Message != nil && cq.Message.Chat.ID == a.b.chatID {
