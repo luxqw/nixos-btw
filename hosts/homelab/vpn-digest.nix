@@ -764,6 +764,9 @@ in {
           // {
             Type = "oneshot";
             TimeoutStartSec = "10min";
+            # `git init --shared=group` sets the setgid bit on the bare repo's directories; RestrictSUIDSGID makes that chmod fail
+            # ("Could not make .../hooks/ writable by group"). Later pushes (send unit, UMask 0007) inherit the bit and keep the restriction.
+            RestrictSUIDSGID = false;
             ExecStart = lib.getExe setupScript;
           };
       };
