@@ -12,10 +12,17 @@
 
   cleanup = pkgs.writeShellApplication {
     name = "agent-cleanup";
-    runtimeInputs = with pkgs; [coreutils findutils gawk git gnugrep go nodejs procps sqlite nix uv];
+    runtimeInputs = with pkgs; [coreutils findutils gawk git gnugrep go nodejs procps sqlite nix uv util-linux systemd];
     text = ''
       mode=''${1:-normal}
       dry=''${CLEANUP_DRY_RUN:-0}
+      state=''${AGENT_STATE_DIR:-${home}/.local/state}
+      mkdir -p "$state"
+      exec 9>"$state/agent-cleanup.lock"
+      if ! flock -n 9; then
+        echo "agent-cleanup: locked, another run is active"
+        exit 0
+      fi
       repo=''${CLEANUP_REPO:-${home}/Documents/projects/dispatcher}
       wtroot=''${CLEANUP_WORKTREES:-${home}/.t3/worktrees/dispatcher}
       db=${home}/.t3/userdata/statev2.sqlite
@@ -26,6 +33,7 @@
       run() { if [ "$dry" = 1 ]; then echo "dry-run: $*"; else "$@"; fi; }
 
       # 1. nix store GC. Never -d: system generations stay.
+      avail_before=$(df -B1 --output=avail ${home} | tail -n 1 | tr -d ' ')
       if [ "$dry" = 1 ]; then
         nix-collect-garbage --dry-run 2>&1 | tail -n 1 || true
       else
@@ -44,42 +52,78 @@
       # 2b. regenerable caches. Never touched: ~/.cache/whisper-cpp (voxtype models), ~/Downloads,
       # ~/Backups, Steam, Trash, the T3 DB; nothing outside $HOME except the nix GC above.
       have() { command -v "$1" >/dev/null 2>&1; }
-      browser_running() { pgrep -u "$(id -u)" -f -- "$1" >/dev/null 2>&1; }
+      proc_running() { pgrep -u "$(id -u)" -x -- "$1" >/dev/null 2>&1; }
+      # a profile lock is a symlink whose target ends in the owner pid (zen: host:+PID, chromium: host-PID)
+      lock_alive() {
+        local l t pid
+        for l in "$@"; do
+          [ -L "$l" ] || continue
+          t=$(readlink "$l") || continue
+          pid=''${t##*[+-]}
+          case $pid in "" | *[!0-9]*) continue ;; esac
+          kill -0 "$pid" 2>/dev/null && return 0
+        done
+        return 1
+      }
+      zen_running() { proc_running zen-beta || proc_running zen || lock_alive ${home}/.config/zen/*/lock; }
+      chromium_running() { proc_running chromium || pgrep -u "$(id -u)" -f chromium-unwrapped >/dev/null 2>&1 || lock_alive ${home}/.config/chromium/SingletonLock; }
+      nix_busy() {
+        proc_running nix || proc_running nixos-rebuild || proc_running nh \
+          || systemctl is-active --quiet nixos-agent-switch.service 2>/dev/null \
+          || systemctl --user is-active --quiet nixos-agent-switch.service 2>/dev/null
+      }
       wipe_dir() { # empty a cache dir but keep the dir itself
         [ -d "$1" ] || return 0
         run chmod -R u+w "$1" 2>/dev/null || true
         run find "$1" -mindepth 1 -delete || echo "cache $1: not fully removed"
       }
-      avail_before=$(df -B1 --output=avail ${home} | tail -n 1 | tr -d ' ')
+      uv_clean() {
+        [ -d ${home}/.cache/uv ] && have uv || return 0
+        if proc_running uv; then echo "uv running: cache kept"; return 0; fi
+        run timeout 120 uv cache "$1" || echo "uv cache $1 failed or timed out"
+      }
 
       [ -d ${home}/.cache/go-build ] && have go && { run go clean -cache || echo "go clean -cache failed"; }
       [ -d ${home}/.npm/_cacache ] && have npm && { run npm cache clean --force 2>/dev/null || echo "npm cache clean failed"; }
-      [ -d ${home}/.cache/uv ] && have uv && { run uv cache prune || echo "uv cache prune failed"; }
-      for d in ${home}/.cache/nix/tarball-cache-v2 ${home}/.cache/nix/gitv3; do
-        wipe_dir "$d"
-      done
+      uv_clean prune
+      # Nix caches go whole: an emptied directory makes Nix fail ("could not find repository").
+      if nix_busy; then
+        echo "nix busy: nix caches kept"
+      else
+        for d in ${home}/.cache/nix/tarball-cache-v2 ${home}/.cache/nix/gitv3; do
+          if [ -d "$d" ]; then
+            run chmod -R u+w "$d" 2>/dev/null || true
+            run rm -rf -- "$d" || echo "cache $d: not removed"
+          fi
+        done
+      fi
       if [ -d ${home}/.cache/chromium-headless ]; then
         run find ${home}/.cache/chromium-headless -mindepth 1 -maxdepth 1 -name 'scoped_dir*' -mtime +1 -exec rm -rf -- {} + || true
       fi
       if [ -d ${home}/.cache/ms-playwright-mcp ]; then
         run find ${home}/.cache/ms-playwright-mcp -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} + || true
       fi
-      # old Zed external-agent versions: keep the newest per agent
-      for agent in ${home}/.local/share/zed/external_agents/registry/*/; do
-        case $agent in */icons/ | */npx/) continue ;; esac
-        while IFS= read -r old; do
-          [ -n "$old" ] && run rm -rf -- "$old"
-        done < <(find "$agent" -mindepth 1 -maxdepth 1 -type d -name 'v_*' -printf '%T@ %p\n' 2>/dev/null | sort -rn | tail -n +2 | cut -d' ' -f2-)
-      done
+      # old Zed external-agent versions: keep the newest per agent, and only drop dirs older than 1 day
+      if proc_running zed || proc_running zeditor || proc_running zed-editor; then
+        echo "zed running: external agents kept"
+      else
+        for agent in ${home}/.local/share/zed/external_agents/registry/*/; do
+          case $agent in */icons/ | */npx/) continue ;; esac
+          while IFS= read -r old; do
+            [ -n "$old" ] || continue
+            [ -n "$(find "$old" -maxdepth 0 -mtime +1 2>/dev/null)" ] && run rm -rf -- "$old"
+          done < <(find "$agent" -mindepth 1 -maxdepth 1 -type d -name 'v_*' -printf '%T@ %p\n' 2>/dev/null | sort -rn | tail -n +2 | cut -d' ' -f2-)
+        done
+      fi
       if [ -d ${home}/.t3/userdata/logs ]; then
         run find ${home}/.t3/userdata/logs -type f -mtime +14 -delete || true
       fi
 
       if [ "$mode" = low ]; then
         [ -d ${home}/go/pkg/mod ] && have go && { run go clean -modcache || echo "go clean -modcache failed"; }
-        [ -d ${home}/.cache/uv ] && have uv && { run uv cache clean || echo "uv cache clean failed"; }
-        if browser_running 'zen-beta'; then echo "zen running: cache kept"; else wipe_dir ${home}/.cache/zen; fi
-        if browser_running 'chromium-unwrapped|/chromium'; then echo "chromium running: cache kept"; else wipe_dir ${home}/.cache/chromium; fi
+        uv_clean clean
+        if zen_running; then echo "zen running: cache kept"; else wipe_dir ${home}/.cache/zen; fi
+        if chromium_running; then echo "chromium running: cache kept"; else wipe_dir ${home}/.cache/chromium; fi
       fi
 
       # 3. merged, clean, old, unlinked dispatcher worktrees
@@ -178,8 +222,8 @@
       freed_mb=$(((avail_after - avail_before) / 1048576))
 
       # Top 3 growers since the previous run, from the hourly sampler's TSV.
-      tsv=${home}/.local/state/disk-growth.tsv
-      stamp=${home}/.local/state/agent-cleanup-last
+      tsv=''${DISK_GROWTH_TSV:-$state/disk-growth.tsv}
+      stamp=$state/agent-cleanup-last
       growers=none
       if [ -s "$tsv" ]; then
         prev=$(cat "$stamp" 2>/dev/null || echo $((now - 604800)))
@@ -194,6 +238,8 @@
       if [ "$dry" != 1 ]; then
         mkdir -p ${home}/.local/state
         echo "$now" >"$stamp"
+        # the low-mode limiter (disk-watch) reads this: when, free before, free after
+        if [ "$mode" = low ]; then echo "$now $avail_before $avail_after" >"$state/agent-cleanup-low.state"; fi
       fi
 
       echo "agent-cleanup: mode=$mode dry=$dry freed_mb=$freed_mb codex_tmp=$n_codex worktrees_removed=$n_wt worktrees_kept=$n_skip archive_tags_deleted=$n_tag transcripts_deleted=$n_tr top_growers: $growers"
@@ -241,9 +287,22 @@
       avail=$(df -B1 --output=avail ${home} | tail -n 1 | tr -d ' ')
       case $avail in "" | *[!0-9]*) exit 0 ;; esac
       awk -v a="$avail" -v m="$min" 'BEGIN { exit !(a < m * 1073741824) }' || exit 0
-      # at most one run per hour, so a stubbornly full disk does not loop
-      last=$(stat -c %Y ${home}/.local/state/agent-cleanup-last 2>/dev/null || echo 0)
-      if [ $(($(date +%s) - last)) -lt 3600 ]; then echo "disk-watch: low but cleaned recently"; exit 0; fi
+      # Limiter: after a low run, run again only if free space fell by 1 GB since that run or a day
+      # passed; if that run freed less than 500 MB, back off to once a day.
+      state=''${AGENT_STATE_DIR:-${home}/.local/state}
+      now=$(date +%s)
+      if [ -r "$state/agent-cleanup-low.state" ] && read -r l_ts l_before l_after <"$state/agent-cleanup-low.state"; then
+        age=$((now - l_ts))
+        if [ "$age" -ge 86400 ]; then
+          :
+        elif [ $((l_after - l_before)) -lt 524288000 ]; then
+          echo "disk-watch: low, but the last low run (''${age}s ago) freed < 500 MB: backing off to daily"
+          exit 0
+        elif [ "$avail" -gt $((l_after - 1073741824)) ]; then
+          echo "disk-watch: low, but free space has not dropped 1 GB since the last low run (''${age}s ago)"
+          exit 0
+        fi
+      fi
       echo "disk-watch: $((avail / 1073741824)) GB free (< $min GB), starting low-mode cleanup"
       # shellcheck disable=SC2086
       ''${DISK_WATCH_CMD:-systemctl --user start --no-block agent-cleanup-low.service}
@@ -305,6 +364,7 @@ in {
         Service = {
           Type = "oneshot";
           ExecStart = lib.getExe cleanup;
+          TimeoutStartSec = "2h";
           Nice = 10;
           IOSchedulingClass = "idle";
         };
@@ -314,6 +374,7 @@ in {
         Service = {
           Type = "oneshot";
           ExecStart = "${lib.getExe cleanup} low";
+          TimeoutStartSec = "2h";
           Nice = 10;
           IOSchedulingClass = "idle";
         };
