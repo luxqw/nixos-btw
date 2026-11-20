@@ -7,6 +7,8 @@
 }: let
   t3Pkgs = inputs.t3-code-nix.packages.${pkgs.stdenv.hostPlatform.system};
   t3Release = import ./t3code-nightly.nix;
+  # The deployed dispatcher CLI (study timers below call it by its store path).
+  dispatcherWork = lib.getExe' inputs.dispatcher.packages.${pkgs.stdenv.hostPlatform.system}.default "work";
   # Newer server builds bundle a Vulkan transcriber and musl twins of glibc
   # modules; the musl ones never load on NixOS.
   t3Server = (t3Pkgs.t3code-server-nightly.override {release = t3Release;}).overrideAttrs (old: {
@@ -650,6 +652,83 @@ in {
     Timer = {
       OnBootSec = "2min";
       OnUnitActiveSec = "5min";
+    };
+    Install.WantedBy = ["timers.target"];
+  };
+
+  # Study stream (dispatcher): collectors through the agent browser, the Outlook calendar, Super Productivity sync and
+  # the stale-source notice. Every unit exits 0 when there is nothing to do (no recipe, no calendar link, no items).
+  # Rollback: systemctl --user disable --now study-collect.timer study-ics-pull.timer study-sync.timer study-check-stale.timer
+  systemd.user.services.study-collect = {
+    Unit.Description = "Collect study data through the agent browser (sources without a recipe are skipped)";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${dispatcherWork} study collect --all";
+      # `work study collect` starts `claude -p` (system profile) and the browser MCP server (this same `work`).
+      Environment = [
+        "STUDY_WORK_BIN=${dispatcherWork}"
+        "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin"
+      ];
+      TimeoutStartSec = "2h";
+      Nice = 10;
+    };
+  };
+  systemd.user.timers.study-collect = {
+    Unit.Description = "Collect study data every morning";
+    Timer = {
+      OnCalendar = "*-*-* 07:30:00";
+      Persistent = true;
+    };
+    Install.WantedBy = ["timers.target"];
+  };
+
+  systemd.user.services.study-ics-pull = {
+    Unit = {
+      Description = "Read the published Outlook calendar into the study store";
+      ConditionPathExists = "%h/.config/dispatcher/study-ics-url";
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${dispatcherWork} study ics-pull";
+    };
+  };
+  systemd.user.timers.study-ics-pull = {
+    Unit.Description = "Read the Outlook calendar every 6 hours";
+    Timer = {
+      OnBootSec = "5min";
+      OnUnitActiveSec = "6h";
+    };
+    Install.WantedBy = ["timers.target"];
+  };
+
+  systemd.user.services.study-sync = {
+    Unit.Description = "Push study deadlines to Super Productivity (queued while it is closed)";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${dispatcherWork} study sync --apply";
+    };
+  };
+  systemd.user.timers.study-sync = {
+    Unit.Description = "Sync study deadlines every 30 minutes";
+    Timer = {
+      OnBootSec = "3min";
+      OnUnitActiveSec = "30min";
+    };
+    Install.WantedBy = ["timers.target"];
+  };
+
+  systemd.user.services.study-check-stale = {
+    Unit.Description = "Tell the phone when a configured study source has not been refreshed for 48 hours";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${dispatcherWork} study check-stale";
+    };
+  };
+  systemd.user.timers.study-check-stale = {
+    Unit.Description = "Check study sources for staleness every morning";
+    Timer = {
+      OnCalendar = "*-*-* 09:30:00";
+      Persistent = true;
     };
     Install.WantedBy = ["timers.target"];
   };
