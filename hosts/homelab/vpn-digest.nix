@@ -11,22 +11,38 @@
 #                                 and WRITER.md are read-only for it (the send step runs them with the fleet key).
 #   send     vpn-digest-send      with the ssh key: bin/send-once.sh, the runs.log line, commit + push of the digest repo.
 # The dry run (vpn-digest-dryrun.service) is collect + write into <digest>/dryrun/<date> (gitignored): nothing is sent or pushed.
-# Every step has OnFailure=notify-telegram; so does the setup unit. The timer is off until services.vpn-digest.timer.enable.
+# Every step has OnFailure=notify-telegram; so does the setup unit. The orchestrator notifies by itself when it fails for its own
+# reasons (fleet unreachable through the tunnel, tunnel interface still present after the stop). The timer is off until
+# services.vpn-digest.timer.enable.
 #
 # Network: fleet nodes accept SSH only from the bastion (admin host), where the owner has no login, so ProxyJump is not possible.
 # The owner's own WireGuard peer is reused instead: secrets/homelab/vpn-digest-wg.age is the config of the laptop tunnel `servers`
 # (secrets/wg/servers.age: Endpoint = the bastion, AllowedIPs = the fleet IPs) minus its `DNS` line (no resolvconf on homelab), root
 # only, interface `vpnfleet`, autostart off. The fleet accepts the runner's key (ssh-key) directly once the traffic comes through
-# the tunnel. The orchestrator starts wg-quick-vpnfleet before collect, stops it right after (also when collect fails: shell trap
-# plus an ExecStopPost that stops it unless another run holds the lock), and again around send. Up and down times, and how long the
-# tunnel stayed up, go to the journal (journalctl -u vpn-digest -u vpn-digest-dryrun -u wg-quick-vpnfleet).
+# the tunnel. For every step that needs it the orchestrator checks the gate (late start, already sent) first, then starts
+# wg-quick-vpnfleet, probes the fleet (ssh `true` to three fleet hosts as vpn-digest, addresses from fleet-state/_nodes/hosts.nix),
+# runs the step, stops the tunnel right after and checks that the interface is gone. The same happens around send. On any exit
+# (failure, TERM) a shell trap stops the running step unit and the tunnel; an ExecStopPost does the same for a kill that skipped the
+# trap, unless another run holds the lock. Up and down times, and how long the tunnel stayed up, go to the journal
+# (journalctl -u vpn-digest -u vpn-digest-dryrun -u wg-quick-vpnfleet).
+# Restriction (nftables table vpn-digest-fleet): while vpnfleet exists, only the vpn-digest user may send out through it, only to
+# tcp port 22; nothing new may arrive through it (sshd on this host is not reachable from the bastion network); nothing is
+# forwarded through it. wg-quick adds the fleet AllowedIPs to the main routing table, so without this rule every process on
+# homelab could reach the fleet with the owner's wg identity during the window.
 # Caveats:
-#  - Shared key: homelab uses the same peer key as the laptop. WireGuard keeps one endpoint per peer on the bastion, so while the
-#    tunnel is up here (a few minutes at 05:45 UTC) the laptop's `servers` tunnel loses its fleet connections until its next packet
-#    re-roams the endpoint (PersistentKeepalive is 0). Do not use `tunnel up servers` on the laptop in that window. Long-term fix:
-#    a separate peer for homelab, added on the bastion by its admin.
-#  - When the owner refreshes secrets/wg/servers.age (the AllowedIPs list follows the fleet), re-encrypt this secret from it:
-#    decrypt, drop the DNS line, encrypt to lux and the homelab host key, replace secrets/homelab/vpn-digest-wg.age.
+#  - Shared key: homelab uses the same peer key as the laptop's `servers` tunnel. WireGuard keeps one endpoint per peer on the
+#    bastion, so while the tunnel is up here (a few minutes at 05:45 UTC) traffic that the laptop sends to a fleet IP through its own
+#    tunnel re-roams the endpoint there and one side stalls until the other sends again (PersistentKeepalive is 0). `servers` on
+#    the laptop is an autostart tunnel and always up, so the conflict only bites when the laptop actively talks to the fleet during
+#    the window (ssh, curl, monitoring). For a dry run, stop `servers` on the laptop first (`tunnel down servers`) or accept it.
+#    The probe makes the conflict visible: if the fleet does not answer, the tunnel is restarted once after 30 s and probed
+#    again, then the run fails with "fleet unreachable through tunnel" (journal and Telegram notice) instead of writing a partial
+#    digest. Long-term fix: a separate peer for homelab, added on the bastion by its admin.
+#  - Drift: the wg secret is a copy of secrets/wg/servers.age. When the owner refreshes servers.age (the AllowedIPs list follows
+#    the fleet), re-encrypt this secret from it: decrypt, drop the DNS line, encrypt to lux and the homelab host key, replace
+#    secrets/homelab/vpn-digest-wg.age, then update `serversAgeHash` below (sha256sum secrets/wg/servers.age). A build warns while
+#    the hash of servers.age differs from the recorded one. The tunnel refuses to start when the copy contains DNS, PreUp, PostUp,
+#    PreDown, PostDown or Table lines (they would change the resolver or run commands as root).
 #
 # Secrets (all agenix, owner vpn-digest, 0400, except wg which is root): ssh-key (fleet SSH, the owner's key), gh-token (private
 # state repos over https), bsk-key (bschek balance), claude-token (CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`), ssh-hosts
@@ -51,6 +67,12 @@
   digestDir = "${vpnRoot}/.scratch/monitoring-automation-2026-11-20/digest";
   bare = "${home}/digest.git";
   lockFile = "/run/lock/vpn-digest.lock";
+
+  # sha256 of the ciphertext secrets/wg/servers.age that secrets/homelab/vpn-digest-wg.age was made from (the working-tree file at
+  # the time, not HEAD's: servers.age had uncommitted owner changes then). Harmless: it is the hash of an encrypted file.
+  serversAgeHash = "16e01c35b8e2422958d914588d31fd1fd1b1aca120128fa1d4d59e9eb3368b71";
+  # Fleet hosts the tunnel probe has to reach (addresses come from fleet-state/_nodes/hosts.nix at run time).
+  probeHosts = ["ok-grafana-hz-1" "ok-obser-hz-1" "ok-clickstack-hz-1"];
 
   secretNames = ["ssh-key" "gh-token" "bsk-key" "claude-token" "ssh-hosts" "repos"];
   secretPath = name: config.age.secrets."vpn-digest-${name}".path;
@@ -313,42 +335,154 @@
 
   tunnel = "vpnfleet";
   tunnelUnit = "wg-quick-${tunnel}.service";
+  probeUnit = "vpn-digest-fleet-probe.service";
+  # Every unit an orchestrator may have started: stopped when the orchestrator is killed (trap, ExecStopPost).
+  stepUnits = [
+    "vpn-digest-setup.service"
+    "vpn-digest-collect.service"
+    "vpn-digest-write.service"
+    "vpn-digest-send.service"
+    "vpn-digest-dryrun-collect.service"
+    "vpn-digest-dryrun-write.service"
+    probeUnit
+  ];
+
+  # Run by the orchestrator right after the tunnel is up (as vpn-digest, so the nftables rule lets it through): the fleet must answer
+  # ssh. A conflict over the shared wg key (the laptop's `servers` tunnel) or a rotated key shows up here and not as a half-empty digest.
+  probeScript = pkgs.writeShellApplication {
+    name = "vpn-digest-fleet-probe";
+    runtimeInputs = tools;
+    text = ''
+      hosts=${vpnRoot}/fleet-state/_nodes/hosts.nix
+      [ -r "$hosts" ] || { echo "probe: $hosts is not readable (setup did not clone fleet-state?)" >&2; exit 1; }
+      status=0
+      for node in ${lib.escapeShellArgs probeHosts}; do
+        ip=$(grep -A1 "^  $node = {" "$hosts" | sed -n 's/.*ipv4 = "\(.*\)";/\1/p')
+        if [ -z "$ip" ]; then
+          echo "probe $node: no ipv4 in hosts.nix" >&2
+          status=1
+          continue
+        fi
+        if err=$(ssh -o ConnectTimeout=10 root@"$ip" true </dev/null 2>&1); then
+          echo "probe $node: ok"
+        else
+          echo "probe $node: FAILED: $(printf '%s' "$err" | head -n1 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g')" >&2
+          status=1
+        fi
+      done
+      exit "$status"
+    '';
+  };
 
   # One root unit per mode: takes the lock, starts the steps in order, stops at the first failed step (which has already sent its
   # own failure notice). systemctl start waits for a oneshot and returns its result; a step skipped by its ExecCondition counts as
-  # success. A step marked `tunnel` runs with the fleet tunnel up: it is started right before the step and stopped right after it,
-  # whatever the result (and on TERM/INT/HUP of the orchestrator, by the EXIT trap).
-  orchestratorScript = name: steps:
+  # success. A step marked `tunnel` runs with the fleet tunnel up: the gate (late start, already sent) is checked first, then the
+  # tunnel is started and probed (once more after a restart), the step runs, and the tunnel is stopped right after it, whatever the
+  # result; a tunnel interface that survives the stop fails the run. On TERM/INT/HUP the EXIT trap stops the running step unit and
+  # the tunnel, so no step outlives the orchestrator.
+  orchestratorScript = {
+    name,
+    self,
+    dry,
+    steps,
+  }:
     pkgs.writeShellApplication {
       inherit name;
-      runtimeInputs = [pkgs.util-linux pkgs.coreutils config.systemd.package];
+      runtimeInputs = [pkgs.util-linux pkgs.coreutils pkgs.iproute2 config.systemd.package];
       text = ''
+        gate=${lib.getExe (gateScript dry)}
+        self=${self}
+        tunnel=${tunnelUnit}
+        iface=${tunnel}
+        probe=${probeUnit}
+        retry_wait=30
+
         exec 9>${lockFile}
         flock -w 3600 9 || { echo "another digest run has held ${lockFile} for over an hour" >&2; exit 1; }
 
-        tunnel=${tunnelUnit}
         tunnel_up=0
         tunnel_since=0
+        current=""
+
+        notify_fail() {
+          echo "$1" >&2
+          systemctl start --no-block "notify-telegram@$self" || true
+        }
+        # systemctl runs in the background and is waited for: a TERM reaches the trap at once, not after the step.
+        start_unit() {
+          local rc=0
+          current=$1
+          systemctl start "$1" &
+          wait $! || rc=$?
+          current=""
+          return "$rc"
+        }
+        nap() {
+          sleep "$1" &
+          wait $!
+        }
         tunnel_down() {
           [ "$tunnel_up" = 1 ] || return 0
           tunnel_up=0
           systemctl stop "$tunnel" || echo "failed to stop $tunnel" >&2
           echo "$(date -u +%FT%TZ) tunnel down (was up $(($(date +%s) - tunnel_since)) s)"
+          if ip link show "$iface" >/dev/null 2>&1; then
+            notify_fail "interface $iface is still present after stopping $tunnel: stopping the run"
+            return 1
+          fi
         }
-        trap tunnel_down EXIT
+        cleanup() {
+          if [ -n "$current" ]; then
+            echo "stopping $current"
+            systemctl stop "$current" || true
+            current=""
+          fi
+          tunnel_down || true
+        }
+        trap cleanup EXIT
         trap 'exit 143' TERM INT HUP
 
+        # Tunnel up and the fleet answers; one restart and a second probe when it does not.
+        bring_up() {
+          tunnel_up=1
+          tunnel_since=$(date +%s)
+          echo "$(date -u +%FT%TZ) tunnel up for $1"
+          systemctl start "$tunnel" || return 1
+          if start_unit "$probe"; then
+            echo "fleet probe ok for $1"
+            return 0
+          fi
+          echo "fleet probe failed for $1: waiting $retry_wait s, restarting the tunnel once" >&2
+          nap "$retry_wait"
+          echo "$(date -u +%FT%TZ) tunnel restart for $1"
+          systemctl restart "$tunnel" || return 1
+          if start_unit "$probe"; then
+            echo "fleet probe ok for $1 after the restart"
+            return 0
+          fi
+          notify_fail "fleet unreachable through tunnel (laptop using the same wg key? key rotated?): not running $1"
+          return 1
+        }
+
         run_step() {
-          local unit=$1 need_tunnel=$2 rc=0
+          local unit=$1 need_tunnel=$2 rc=0 grc=0
           if [ "$need_tunnel" = 1 ]; then
-            tunnel_up=1
-            tunnel_since=$(date +%s)
-            echo "$(date -u +%FT%TZ) tunnel up for $unit"
-            systemctl start "$tunnel" || { rc=$?; tunnel_down; return "$rc"; }
+            "$gate" || grc=$?
+            if [ "$grc" = 1 ]; then
+              echo "$unit: skipped by the gate, tunnel not started"
+              return 0
+            elif [ "$grc" != 0 ]; then
+              echo "gate failed with $grc" >&2
+              return "$grc"
+            fi
+            if ! bring_up "$unit"; then
+              tunnel_down || true
+              return 1
+            fi
           fi
           echo "starting $unit"
-          systemctl start "$unit" || rc=$?
-          tunnel_down
+          start_unit "$unit" || rc=$?
+          tunnel_down || [ "$rc" != 0 ] || rc=1
           return "$rc"
         }
 
@@ -361,17 +495,30 @@
       '';
     };
 
-  # ExecStopPost of the orchestrators, for a kill that skipped the trap: stop the tunnel unless another run holds the lock
-  # (that run owns the tunnel then).
+  # ExecStopPost of the orchestrators, for a kill that skipped the trap: stop the step units and the tunnel unless another run
+  # holds the lock (that run owns them then).
   tunnelStopScript = pkgs.writeShellApplication {
     name = "vpn-digest-tunnel-stop";
     runtimeInputs = [pkgs.util-linux config.systemd.package];
     text = ''
       exec 9>${lockFile}
       flock -n 9 || exit 0
-      systemctl is-active -q ${tunnelUnit} || exit 0
-      echo "$(date -u +%FT%TZ) tunnel still up after the run: stopping it"
-      systemctl stop ${tunnelUnit}
+      busy() {
+        case "$(systemctl show -p ActiveState --value "$1")" in
+          active | activating | reloading | deactivating) return 0 ;;
+          *) return 1 ;;
+        esac
+      }
+      for u in ${lib.escapeShellArgs stepUnits}; do
+        if busy "$u"; then
+          echo "$(date -u +%FT%TZ) $u still running after the run: stopping it"
+          systemctl stop "$u" || true
+        fi
+      done
+      if busy ${tunnelUnit}; then
+        echo "$(date -u +%FT%TZ) tunnel still up after the run: stopping it"
+        systemctl stop ${tunnelUnit}
+      fi
     '';
   };
 
@@ -566,6 +713,38 @@ in {
       autostart = false;
     };
 
+    # Header: Restriction. Matches by interface name, so it is harmless while vpnfleet does not exist. The skuid match needs
+    # `vpn-digest` to exist when the ruleset loads (users are created by the activation script before nftables.service starts).
+    # The build-time ruleset check runs in a sandbox without that user: check against root instead (nixpkgs' documented workaround).
+    networking.nftables.preCheckRuleset = ''
+      sed -i 's/meta skuid "${user}"/meta skuid "root"/g' ruleset.conf
+    '';
+    networking.nftables.tables.vpn-digest-fleet = {
+      family = "inet";
+      content = ''
+        chain output {
+          type filter hook output priority filter; policy accept;
+          oifname "${tunnel}" meta skuid "${user}" tcp dport 22 accept
+          oifname "${tunnel}" counter drop
+        }
+        chain input {
+          type filter hook input priority filter; policy accept;
+          iifname "${tunnel}" ct state { established, related } accept
+          iifname "${tunnel}" counter drop
+        }
+        chain forward {
+          type filter hook forward priority filter; policy accept;
+          iifname "${tunnel}" counter drop
+          oifname "${tunnel}" counter drop
+        }
+      '';
+    };
+
+    warnings = lib.optional (builtins.hashFile "sha256" ../../secrets/wg/servers.age != serversAgeHash) ''
+      vpn-digest-wg.age may be stale: secrets/wg/servers.age changed since it was copied (recorded sha256 ${serversAgeHash}).
+      Re-encrypt secrets/homelab/vpn-digest-wg.age from servers.age (header of hosts/homelab/vpn-digest.nix), then update serversAgeHash.
+    '';
+
     # lux pushes the seed into a repo owned by vpn-digest: git refuses that without safe.directory.
     programs.git = {
       enable = true;
@@ -595,42 +774,78 @@ in {
       vpn-digest-dryrun-collect = collectUnit true;
       vpn-digest-dryrun-write = writeUnit true;
 
-      # The fleet tunnel is wg-quick-vpnfleet (below); it needs to tell Telegram when it fails to come up.
-      "wg-quick-${tunnel}".unitConfig = notify;
+      # Checks that the fleet answers through the tunnel; started by the orchestrators only. No OnFailure: the orchestrator decides
+      # (one retry after a tunnel restart) and notifies by itself when the second probe fails too.
+      vpn-digest-fleet-probe = {
+        description = "VPN digest: check that the fleet answers through the tunnel";
+        environment = baseEnv;
+        serviceConfig =
+          hardening
+          // {
+            Type = "oneshot";
+            TimeoutStartSec = "3min";
+            ExecStart = lib.getExe probeScript;
+          };
+      };
 
-      vpn-digest = orchestrator "VPN daily digest (setup, collect, write, send)" (orchestratorScript "vpn-digest-run" [
-        {
-          unit = "vpn-digest-setup.service";
-          tunnel = false;
-        }
-        {
-          unit = "vpn-digest-collect.service";
-          tunnel = true;
-        }
-        {
-          unit = "vpn-digest-write.service";
-          tunnel = false;
-        }
-        {
-          unit = "vpn-digest-send.service";
-          tunnel = true; # send-tg.sh reads the bot token over ssh on ok-grafana-hz-1
-        }
-      ]);
+      # The fleet tunnel is wg-quick-vpnfleet (below); it needs to tell Telegram when it fails to come up. It refuses a config that
+      # changes the resolver or runs commands as root (a re-encrypted copy of servers.age may bring such lines back).
+      "wg-quick-${tunnel}" = {
+        unitConfig = notify;
+        preStart = ''
+                    bad=$(${pkgs.gnugrep}/bin/grep -iEo '^[[:space:]]*(DNS|PreUp|PostUp|PreDown|PostDown|Table)[[:space:]]*=' ${config.age.secrets.vpn-digest-wg.path} || true)
+                    if [ -n "$bad" ]; then
+                      echo "refusing to bring up ${tunnel}: the config (vpn-digest-wg.age) contains forbidden lines: $(echo "$bad" | tr -d ' 	' | tr '
+          ' ' ')" >&2
+                      echo "re-encrypt it from servers.age without them (see the header of hosts/homelab/vpn-digest.nix)" >&2
+                      exit 1
+                    fi
+        '';
+      };
+
+      vpn-digest = orchestrator "VPN daily digest (setup, collect, write, send)" (orchestratorScript {
+        name = "vpn-digest-run";
+        self = "vpn-digest.service";
+        dry = false;
+        steps = [
+          {
+            unit = "vpn-digest-setup.service";
+            tunnel = false;
+          }
+          {
+            unit = "vpn-digest-collect.service";
+            tunnel = true;
+          }
+          {
+            unit = "vpn-digest-write.service";
+            tunnel = false;
+          }
+          {
+            unit = "vpn-digest-send.service";
+            tunnel = true; # send-tg.sh reads the bot token over ssh on ok-grafana-hz-1
+          }
+        ];
+      });
       # Manual: same pipeline up to the finished digest.tg.html in <digest>/dryrun/<date>; nothing is sent or pushed.
-      vpn-digest-dryrun = orchestrator "VPN digest dry run (setup, collect, write; nothing is sent)" (orchestratorScript "vpn-digest-dryrun" [
-        {
-          unit = "vpn-digest-setup.service";
-          tunnel = false;
-        }
-        {
-          unit = "vpn-digest-dryrun-collect.service";
-          tunnel = true;
-        }
-        {
-          unit = "vpn-digest-dryrun-write.service";
-          tunnel = false;
-        }
-      ]);
+      vpn-digest-dryrun = orchestrator "VPN digest dry run (setup, collect, write; nothing is sent)" (orchestratorScript {
+        name = "vpn-digest-dryrun";
+        self = "vpn-digest-dryrun.service";
+        dry = true;
+        steps = [
+          {
+            unit = "vpn-digest-setup.service";
+            tunnel = false;
+          }
+          {
+            unit = "vpn-digest-dryrun-collect.service";
+            tunnel = true;
+          }
+          {
+            unit = "vpn-digest-dryrun-write.service";
+            tunnel = false;
+          }
+        ];
+      });
     };
 
     systemd.timers.vpn-digest = lib.mkIf cfg.timer.enable {
