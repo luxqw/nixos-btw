@@ -246,6 +246,8 @@
       text = ''
         ${common dry}
         [ -s "$O/users.tsv" ] || [ -s "$O/hetzner.tsv" ] || [ -s "$O/firing.tsv" ] || [ -s "$O/alerts-firings.tsv" ] || { echo "no collected data in $O" >&2; exit 1; }
+        # HOME lives on this run's PrivateTmp: nothing the model writes into its own config survives the run.
+        mkdir -p "$HOME"
 
         rm -f "$O/digest.tg.html"
         prompt=$(cat <<EOF
@@ -269,6 +271,7 @@
           --model ${cfg.model} --effort high \
           --tools Read,Write,Edit,Bash \
           --allowedTools Read Write Edit "Bash(bin/check-tg.sh:*)" \
+          --setting-sources user --settings '{"disableAllHooks":true}' \
           --disable-slash-commands --strict-mcp-config --no-session-persistence || rc=$?
         [ "$rc" = 0 ] || { echo "claude exited with $rc" >&2; exit 1; }
 
@@ -400,6 +403,7 @@
         baseEnv
         // {
           GIT_CONFIG_GLOBAL = "/dev/null";
+          HOME = "/tmp/home";
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB =
             if cfg.subprocessEnvScrub
             then "1"
@@ -407,7 +411,9 @@
         };
       serviceConfig = {
         LoadCredential = ["claude-token:${secretPath "claude-token"}"];
-        InaccessiblePaths = [config.age.secretsDir config.age.secretsMountPoint "${home}/.ssh"];
+        InaccessiblePaths = [config.age.secretsDir config.age.secretsMountPoint "${home}/.ssh" "-${vpnRoot}/fleet-state/.misc/glushilki/secrets.json"];
+        # Only the digest dir is writable (ProtectSystem=strict): the state clones that collect runs with secrets stay read-only.
+        ReadWritePaths = [digestDir];
         BindReadOnlyPaths = map (p: "-${digestDir}/${p}") [".git" "bin" "sql" "tools" "WRITER.md"];
         # bubblewrap (the env scrub of the Bash tool) needs namespace and mount syscalls that @system-service lacks.
         SystemCallFilter = ["@system-service" "@mount" "unshare" "clone3" "setns" "pivot_root" "chroot" "sethostname" "setdomainname" "capset"];
