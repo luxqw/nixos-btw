@@ -197,6 +197,7 @@ func (b *Bot) serve() {
 		go newUrgentPoller(ap).loop(urgentPollSeconds * time.Second)   // T2.4c: urgent owner questions, same botUrl
 		go newAwayPoller(ap).loop(awayPollSeconds * time.Second)       // T2.4d: «пока тебя не было», same botUrl
 		go newNoticePoller(ap).loop(noticePollSeconds * time.Second)   // T2.4d: provider / disk notices from legion, same botUrl
+		go newOfferPoller(ap).loop(offerPollSeconds * time.Second)     // T2.5: messages with buttons the gateway wants sent at once (voice launch request), same botUrl
 	}
 
 	offset := 0
