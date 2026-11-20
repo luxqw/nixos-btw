@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -135,6 +136,10 @@ type approver struct {
 	wg   sync.WaitGroup
 	kbMu sync.Mutex
 	kb   map[int64][][]button
+
+	// the owner-activity report (away.go): at most one in flight; awayKick wakes the away poller when a report made a message
+	activityBusy atomic.Bool
+	awayKick     chan struct{}
 }
 
 func newApprover(b *Bot) (*approver, error) {
@@ -150,6 +155,7 @@ func newApprover(b *Bot) (*approver, error) {
 		slow:     &http.Client{Timeout: digestTimeout},
 		tapc:     &http.Client{Timeout: tapTimeout},
 		kb:       map[int64][][]button{},
+		awayKick: make(chan struct{}, 1),
 		now:      time.Now,
 		owner:    c.OwnerID,
 		interval: defaultPollSeconds * time.Second,
