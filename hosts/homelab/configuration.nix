@@ -266,6 +266,7 @@ in {
     ./dispatcher-1d.nix
     # <<< p6-deploy:import <<<
     ./dispatcher-telegram.nix # stage 2: the read-only Telegram reader (needs the agenix secret first, see docs/patches/telegram-reader.md in the dispatcher repo)
+    ./vpn-digest.nix # 5.3b: daily VPN digest runner (claude -p under user vpn-digest; needs the vpn-digest-*.age secrets)
   ];
 
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
