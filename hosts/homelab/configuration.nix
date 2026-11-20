@@ -295,6 +295,13 @@ in {
 
   networking.hostName = "homelab";
   networking.useNetworkd = true;
+  # The pumpkin container's start script puts hostAddress and the route to localAddress on ve-pumpkin. systemd's
+  # 80-container-ve.network takes that link over on every networkd restart (a switch can restart it) and drops both:
+  # the Gatus «pumpkin» alert after the 2026-11-20 deploy. Keep networkd off the container link.
+  systemd.network.networks."05-ve-pumpkin-unmanaged" = {
+    matchConfig.Name = "ve-pumpkin";
+    linkConfig.Unmanaged = true;
+  };
   networking.nftables.enable = true;
   services.resolved.settings.Resolve.DNSStubListener = false;
   networking.firewall = {
