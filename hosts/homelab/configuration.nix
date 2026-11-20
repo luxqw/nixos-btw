@@ -1335,6 +1335,7 @@ in {
   systemd.services.paperless-exporter.unitConfig.OnFailure = lib.mkAfter ["notify-telegram@%N.service"];
   systemd.services.btrbk-local.unitConfig.OnFailure = ["notify-telegram@%N.service"];
   systemd.services.statusbot-digest.unitConfig.OnFailure = ["notify-telegram@%N.service"];
+  systemd.services.statusbot-questions.unitConfig.OnFailure = ["notify-telegram@%N.service"];
   systemd.services.scrutiny-collector.unitConfig.OnFailure = ["notify-telegram@%N.service"];
 
   # Restores the newest offsite copy of Vaultwarden's database and opens it, so a
@@ -1466,6 +1467,20 @@ in {
       ExecStart = "${statusbot}/bin/statusbot digest /etc/statusbot.json";
       EnvironmentFile = config.age.secrets.telegram.path;
       CacheDirectory = "statusbot";
+      TimeoutStartSec = "5min";
+    };
+  };
+
+  # Owner questions (dispatcher T2.4c): the 18:00 batch. The same statusbot, user and Telegram env as the digest; it asks
+  # the dispatcher gateway for the open questions and sends one message with option buttons, or nothing when none are
+  # open. Urgent questions do not wait for it: the serve loop polls for them.
+  systemd.services.statusbot-questions = {
+    description = "Owner questions from the status bot (evening batch)";
+    startAt = "18:00";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${statusbot}/bin/statusbot questions /etc/statusbot.json";
+      EnvironmentFile = config.age.secrets.telegram.path;
       TimeoutStartSec = "5min";
     };
   };
