@@ -19,7 +19,6 @@ type fakeDigestGW struct {
 	srv        *httptest.Server
 	mu         sync.Mutex
 	digest     string // JSON body of GET /bot/digest
-	fill       bool   // answer a digest whose text has exactly max_lines lines (the worst case for the screen)
 	digestCode int    // 0: 200
 	down       bool
 	taps       []string
@@ -29,7 +28,7 @@ type fakeDigestGW struct {
 	origin     []string
 	ctypes     []string
 	digestGets int
-	maxLines   []string // the max_lines query of each digest read
+	maxChars   []string // the max_chars query of each digest read
 	notices    string   // JSON body of GET /bot/notices ("" is 404)
 	queueCode  int      // /healthz/queue: 0 is 404
 	outcomes   string   // JSON body of GET /bot/action-outcomes ("" is 404)
@@ -60,19 +59,9 @@ func newFakeDigestGW(t *testing.T) *fakeDigestGW {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/bot/digest":
 			g.digestGets++
-			g.maxLines = append(g.maxLines, r.URL.Query().Get("max_lines"))
+			g.maxChars = append(g.maxChars, r.URL.Query().Get("max_chars"))
 			if g.digestCode != 0 {
 				w.WriteHeader(g.digestCode)
-				return
-			}
-			if g.fill {
-				n, _ := strconv.Atoi(r.URL.Query().Get("max_lines"))
-				var ls []string
-				for i := 1; i <= n; i++ {
-					ls = append(ls, fmt.Sprintf("строка %d", i))
-				}
-				raw, _ := json.Marshal(map[string]any{"text": strings.Join(ls, "\n"), "buttons": []any{}, "empty": false})
-				w.Write(raw)
 				return
 			}
 			fmt.Fprint(w, g.digest)
@@ -129,7 +118,7 @@ func newDigestEnv(t *testing.T, botURL bool) *digestEnv {
 	if botURL {
 		cfg.BotURL = e.gw.srv.URL
 	}
-	e.bot = &Bot{cfg: Config{Approvals: cfg}, token: "T0K", chatID: testOwner, http: &http.Client{Timeout: 5 * time.Second}, apiBase: e.tg.srv.URL}
+	e.bot = &Bot{cfg: Config{Approvals: cfg}, token: "T0K", chatID: testOwner, http: &http.Client{Timeout: 5 * time.Second}, apiBase: e.tg.srv.URL, stampDir: t.TempDir()}
 	if botURL {
 		var err error
 		if e.ap, err = newApprover(e.bot); err != nil {
@@ -139,10 +128,23 @@ func newDigestEnv(t *testing.T, botURL bool) *digestEnv {
 	return e
 }
 
+// proposalsDigest is what an OLDER gateway answers: text only, at most 15 lines, no blocks.
 const proposalsDigest = `{"text":"Сегодня в SP: 2\n! Pay <rent> & tax\n• Call\nНайдены дедлайны: 2\n1) Algorithms · Project 1 · 11.12\n2) Algorithms · Project 2 · 12.12",
 "buttons":[{"label":"1. Создать задачу","action_id":"aaaaaaaaaaa1","row":0},{"label":"1. Отклонить","action_id":"aaaaaaaaaaa2","row":0},
 {"label":"2. Создать задачу","action_id":"aaaaaaaaaaa3","row":1},{"label":"2. Отклонить","action_id":"aaaaaaaaaaa4","row":1}],
 "sections":["sp_today","study_proposals"],"empty":false,"stale":false,"legion_data":"ok"}`
+
+// blocksDigest is the gateway's v2 answer: categories with their emoji, the detail lines and the coverage lists.
+const blocksDigest = `{"text":"(the plain text is for a plain reader)",
+"blocks":[
+{"key":"sp_today","header":"📋 Сегодня в SP: 2","lines":["! Pay <rent> & tax","• Call"],"more":0,"essential":false,"tail":[]},
+{"key":"study_proposals","header":"🎓 Найдены дедлайны: 2","lines":["1) Algorithms · Project 1 · 11.12","2) Algorithms · Project 2 · 12.12"],"more":0,"essential":true,"tail":[]},
+{"key":"owner_actions","header":"🙋 Ждут твоего действия: 1","lines":["1) Поддержка, демо v3 — запусти ./run.sh (5 дн)"],"more":0,"essential":false,"tail":["🤖 У агентов: 5"]},
+{"key":"telegram_waiting","header":"💬 Telegram без ответа: 8","lines":["• Nik Turkov, 2 дн: «скинь конфиг для <nginx>»","• Кирилл, 1 ч: голосовое 0:42"],"more":6,"essential":false,"tail":[]}],
+"quiet":["обещания"],"nodata":[],
+"buttons":[{"label":"1. Создать задачу","action_id":"aaaaaaaaaaa1","row":0},{"label":"1. Отклонить","action_id":"aaaaaaaaaaa2","row":0},
+{"label":"2. Создать задачу","action_id":"aaaaaaaaaaa3","row":1},{"label":"2. Отклонить","action_id":"aaaaaaaaaaa4","row":1}],
+"sections":["sp_today","study_proposals","owner_actions","telegram_waiting"],"empty":false,"stale":false,"legion_data":"ok"}`
 
 func sentDigest(t *testing.T, e *digestEnv) tgCall {
 	t.Helper()
@@ -157,17 +159,35 @@ func sentDigest(t *testing.T, e *digestEnv) tgCall {
 	return sends[0]
 }
 
-func lineCount(s string) int { return strings.Count(s, "\n") + 1 }
+// at fixes the bot's clock at the given Belgrade wall time on Friday 20 November 2026.
+func (e *digestEnv) at(hour, min int) time.Time {
+	now := time.Date(2026, 11, 20, hour, min, 0, 0, digestLocation())
+	e.bot.clock = func() time.Time { return now }
+	return now
+}
 
-func TestDigestIsOneMessageWithTheGatewayTextOwnLinesAndTheKeyboard(t *testing.T) {
+func lineIndex(text, prefix string) int {
+	for i, l := range strings.Split(text, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestDigestIsOneMessageWithCategoriesInOrderOwnLinesCoverageAndTheKeyboard(t *testing.T) {
 	e := newDigestEnv(t, true)
-	e.gw.digest = proposalsDigest
+	e.at(10, 7)
+	e.gw.digest = blocksDigest
+	e.gw.notices = `{"notices":[]}`
 	send := sentDigest(t, e)
 	text := send.Form.Get("text")
 	if send.Form.Get("parse_mode") != "HTML" {
 		t.Fatal("not HTML")
 	}
-	for _, want := range []string{"Доброе утро", "Сегодня в SP: 2", "! Pay &lt;rent&gt; &amp; tax", "1) Algorithms", "🏠 Хоумлаб", "💾 Бэкапы"} {
+	for _, want := range []string{"<b>Сводка на 10:07</b>", "📋 Сегодня в SP: 2", "! Pay &lt;rent&gt; &amp; tax", "🎓 Найдены дедлайны: 2", "1) Algorithms",
+		"🙋 Ждут твоего действия: 1", "🤖 У агентов: 5", "💬 Telegram без ответа: 8", "• Nik Turkov, 2 дн: «скинь конфиг для &lt;nginx&gt;»",
+		"…и ещё 6", "🏠 Хоумлаб"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("digest lacks %q:\n%s", want, text)
 		}
@@ -177,14 +197,25 @@ func TestDigestIsOneMessageWithTheGatewayTextOwnLinesAndTheKeyboard(t *testing.T
 			t.Errorf("the long form %q is in the digest:\n%s", long, text)
 		}
 	}
-	if strings.Contains(text, "<rent>") {
+	if strings.Contains(text, "<rent>") || strings.Contains(text, "<nginx>") {
 		t.Error("gateway text was not escaped")
 	}
-	if strings.Index(text, "Сегодня в SP") > strings.Index(text, "🏠 Хоумлаб") {
-		t.Error("the gateway part must come before statusbot's own lines")
+	// the fixed order: head, the gateway's categories, then statusbot's own, then the closing lines
+	order := []string{"<b>Сводка", "📋", "🎓", "🙋", "💬", "🏠", "✅ Без новостей:", "⚠️ нет данных:"}
+	prev := -1
+	for _, p := range order {
+		i := lineIndex(text, p)
+		if i <= prev {
+			t.Fatalf("%q is out of order (line %d after %d):\n%s", p, i, prev, text)
+		}
+		prev = i
 	}
-	if n := lineCount(text); n > maxMessageLines {
-		t.Errorf("%d lines:\n%s", n, text)
+	// full coverage: the gateway's quiet category, statusbot's quiet approvals; the VPN source does not exist yet
+	if !strings.Contains(text, "✅ Без новостей: обещания, решения") || !strings.HasSuffix(text, "⚠️ нет данных: VPN") {
+		t.Errorf("the closing lines are wrong:\n%s", text)
+	}
+	if n := utf16Len(text); n > maxMessageChars {
+		t.Errorf("%d characters:\n%s", n, text)
 	}
 	rows := markupOf(t, send.Form)
 	if len(rows) != 2 || len(rows[0]) != 2 || len(rows[1]) != 2 {
@@ -202,35 +233,171 @@ func TestDigestIsOneMessageWithTheGatewayTextOwnLinesAndTheKeyboard(t *testing.T
 	}
 }
 
-// The whole message, not just the gateway's part, is one screen: statusbot leaves the gateway what is left of the
-// 15 lines after the greeting and its own lines, and the gateway fills exactly that.
-func TestTheWholeMessageFitsOneScreenInTheWorstCase(t *testing.T) {
+func TestApprovalsAreACategoryWhenTheyWaitAndMissingWhenTheGatewayCannotBeAsked(t *testing.T) {
 	e := newDigestEnv(t, true)
-	e.gw.fill = true
-	// every own part has something to say: a failing backup class, approvals waiting, a capture queue alert
+	e.at(10, 0)
+	e.gw.digest = blocksDigest
+	e.gw.notices = `{"notices":[{"id":"aaaaaaaaaaaa","state":"pending","first_seen_at":1700000000,"hash16":"0123456789abcdef"}]}`
+	text, _ := e.bot.digestMessage()
+	if !strings.Contains(text, "🔐 ждут решения: 1") || strings.Contains(text, "решения\n") || strings.Contains(text, "обещания, решения") {
+		t.Errorf("approvals waiting are a category, not «без новостей»:\n%s", text)
+	}
+	if lineIndex(text, "🔐") < lineIndex(text, "💬") || lineIndex(text, "🔐") > lineIndex(text, "🏠") {
+		t.Errorf("🔐 goes after the gateway's categories and before 🏠:\n%s", text)
+	}
+	e.gw.notices = "" // the notices route is not there: nothing is known about the approvals
+	text, _ = e.bot.digestMessage()
+	if !strings.Contains(text, "⚠️ нет данных: решения, VPN") {
+		t.Errorf("unknown approvals must be named as missing:\n%s", text)
+	}
+}
+
+func TestScheduledDigestHasTheGreetingAndTheDateAndAManualOneTheClock(t *testing.T) {
+	e := newDigestEnv(t, true)
+	e.gw.digest = blocksDigest
+	now := e.at(10, 0)
+	sent, err := e.bot.sendScheduledDigest()
+	if err != nil || !sent {
+		t.Fatalf("sent=%v err=%v", sent, err)
+	}
+	sends := e.tg.of("sendMessage")
+	if len(sends) != 1 || !strings.HasPrefix(sends[0].Form.Get("text"), "☀️ <b>Доброе утро</b> · пт 20 ноября\n") {
+		t.Fatalf("the morning greeting is wrong: %+v", sends)
+	}
+	manual, _ := e.bot.digestMessageAt(now, false)
+	if !strings.HasPrefix(manual, "<b>Сводка на 10:00</b>\n") || strings.Contains(manual, "Доброе утро") {
+		t.Fatalf("a manual digest starts with the time:\n%s", manual)
+	}
+	if h := digestHead(time.Date(2026, 12, 3, 9, 5, 0, 0, digestLocation()), true); h != "☀️ <b>Доброе утро</b> · чт 3 декабря" {
+		t.Fatalf("%q", h)
+	}
+}
+
+// The bug: a switch restarted statusbot-digest.timer at 23:08 and the unit sent «Доброе утро».
+func TestScheduledDigestIsSentOnlyInsideTheMorningWindowAndManualAnyTime(t *testing.T) {
+	for _, c := range []struct {
+		h, m int
+		send bool
+	}{{23, 8, false}, {0, 0, false}, {8, 59, false}, {9, 0, true}, {10, 0, true}, {12, 59, true}, {13, 0, false}, {18, 0, false}} {
+		e := newDigestEnv(t, true)
+		e.gw.digest = blocksDigest
+		e.at(c.h, c.m)
+		sent, err := e.bot.sendScheduledDigest()
+		if err != nil || sent != c.send {
+			t.Fatalf("%02d:%02d: sent=%v err=%v, want sent=%v", c.h, c.m, sent, err, c.send)
+		}
+		if n := len(e.tg.of("sendMessage")); (n == 1) != c.send {
+			t.Fatalf("%02d:%02d: %d messages sent", c.h, c.m, n)
+		}
+		if !c.send && e.gw.digestGets != 0 {
+			t.Fatalf("%02d:%02d: the gateway was asked for a digest that is not sent", c.h, c.m)
+		}
+		// /digest works at any time and never greets
+		text, _ := e.bot.reply("/digest")
+		if want := fmt.Sprintf("<b>Сводка на %02d:%02d</b>", c.h, c.m); !strings.HasPrefix(text, want) {
+			t.Fatalf("%02d:%02d: manual digest starts %q", c.h, c.m, strings.SplitN(text, "\n", 2)[0])
+		}
+	}
+	// the window is Belgrade time, whatever zone the clock is in: 22:08 UTC is 23:08 in Belgrade (CET)
+	e := newDigestEnv(t, true)
+	utc := time.Date(2026, 11, 20, 22, 8, 0, 0, time.UTC)
+	e.bot.clock = func() time.Time { return utc }
+	if sent, _ := e.bot.sendScheduledDigest(); sent || inDigestWindow(utc) {
+		t.Fatal("22:08 UTC is 23:08 in Belgrade: outside the window")
+	}
+	summer := time.Date(2026, 7, 1, 7, 30, 0, 0, time.UTC) // 09:30 CEST
+	if !inDigestWindow(summer) {
+		t.Fatal("07:30 UTC in July is 09:30 in Belgrade: inside the window")
+	}
+}
+
+// There is no one-screen cap; Telegram's 4096 characters are the hard limit, met from the lowest category up.
+func TestTheWholeMessageNeverExceeds4096CharactersAndTrimsTheLowestCategoriesFirst(t *testing.T) {
+	e := newDigestEnv(t, true)
+	e.at(10, 0)
+	long := strings.Repeat("щ", 400)
+	var blocks []map[string]any
+	for i, key := range []string{"sp_today", "study_deadlines", "owner_actions", "telegram_waiting"} {
+		var lines []string
+		for j := 0; j < 5; j++ {
+			lines = append(lines, fmt.Sprintf("• %d.%d %s <&>", i, j, long))
+		}
+		blocks = append(blocks, map[string]any{"key": key, "header": fmt.Sprintf("📋 Категория %d: 9", i), "lines": lines,
+			"more": 4, "essential": false, "tail": []string{}})
+	}
+	blocks = append(blocks, map[string]any{"key": "study_proposals", "header": "🎓 Найдены дедлайны: 1", "lines": []string{"1) Algorithms · Project 1"},
+		"more": 0, "essential": true, "tail": []string{}})
+	blocks[2]["tail"] = []string{"🤖 У агентов: 5"}
+	raw, _ := json.Marshal(map[string]any{"text": "", "blocks": blocks, "quiet": []string{"обещания"}, "nodata": []string{}, "buttons": []any{},
+		"empty": false, "stale": true, "legion_data": "stale", "as_of_label": "по состоянию на 08:00"})
+	e.gw.digest = string(raw)
 	e.bot.cfg.Classes = []Class{{Name: "Фото", Live: "ssd", Repos: []string{"r1"}}}
 	e.bot.cfg.Repos = map[string]Repo{"r1": {Medium: "usb", Heartbeat: filepath.Join(t.TempDir(), "never")}}
 	e.gw.notices = `{"notices":[{"id":"aaaaaaaaaaaa","state":"pending","first_seen_at":1700000000,"hash16":"0123456789abcdef"}]}`
 	e.gw.queueCode = 503
 	text, _ := e.bot.digestMessage()
-	if n := lineCount(text); n > maxMessageLines {
-		t.Fatalf("%d lines, want at most %d:\n%s", n, maxMessageLines, text)
+	if n := utf16Len(text); n > maxMessageChars {
+		t.Fatalf("%d characters, want at most %d", n, maxMessageChars)
 	}
-	if !strings.Contains(text, "🔐 ждут решения: 1") || !strings.Contains(text, "очередь заметок") || !strings.Contains(text, "💾 Бэкапы: ⚠️ Фото") {
-		t.Fatalf("an own line is missing:\n%s", text)
+	if n := utf16Len(text); n < 3000 {
+		t.Fatalf("the message was cut far below the limit (%d): trimming must stop when it fits", n)
 	}
-	// the gateway was asked for exactly what is left: 15 - greeting - own lines
-	own := lineCount(text) - 1 - strings.Count(text, "строка ")
-	asked, _ := strconv.Atoi(e.gw.maxLines[0])
-	if asked != maxMessageLines-1-own || strings.Count(text, "строка ") != asked {
-		t.Fatalf("asked for %d lines with %d own lines:\n%s", asked, own, text)
+	// nothing that must stay was dropped: every header, the essential line, the agents' count, the own lines, the closing lines
+	for _, want := range []string{"Категория 0: 9", "Категория 1: 9", "Категория 2: 9", "Категория 3: 9", "1) Algorithms · Project 1", "🤖 У агентов: 5",
+		"🔐 ждут решения: 1", "очередь заметок", "💾 Бэкапы: ⚠️ Фото", "✅ Без новостей: обещания", "⚠️ нет данных: VPN", "по состоянию на 08:00"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the message lacks %q:\n%s", want, text)
+		}
 	}
-	// a gateway that ignores max_lines is cut to the room
-	e.gw.fill = false
-	e.gw.digest = `{"text":"` + strings.Repeat(`x\n`, 40) + `x","buttons":[],"empty":false}`
-	text, _ = e.bot.digestMessage()
-	if n := lineCount(text); n > maxMessageLines {
-		t.Fatalf("an over-long gateway text was not cut: %d lines", n)
+	// the lowest category gave way first: when the first one is still whole the last one has fewer lines
+	count := func(prefix string) int { return strings.Count(text, "\n• "+prefix) }
+	if count("0.") != 5 || count("3.") >= count("0.") || count("3.") > count("2.") {
+		t.Errorf("lines left: %d %d %d %d", count("0."), count("1."), count("2."), count("3."))
+	}
+	if !strings.Contains(text, "…и ещё") {
+		t.Error("what was cut is not counted")
+	}
+	// the gateway was asked for what is left of the message, not for one screen
+	asked, _ := strconv.Atoi(e.gw.maxChars[0])
+	if asked < minGatewayChars || asked >= maxMessageChars {
+		t.Errorf("asked the gateway for %d characters", asked)
+	}
+}
+
+func TestAnOlderGatewayAnswerIsShownAsItIsBesideTheOwnCategories(t *testing.T) {
+	e := newDigestEnv(t, true)
+	e.at(10, 0)
+	e.gw.digest = proposalsDigest
+	e.gw.notices = `{"notices":[]}`
+	send := sentDigest(t, e)
+	text := send.Form.Get("text")
+	for _, want := range []string{"Сегодня в SP: 2", "! Pay &lt;rent&gt; &amp; tax", "1) Algorithms", "🏠 Хоумлаб", "✅ Без новостей: решения", "⚠️ нет данных: VPN"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("digest lacks %q:\n%s", want, text)
+		}
+	}
+	if len(markupOf(t, send.Form)) != 2 {
+		t.Error("the older gateway's buttons are lost")
+	}
+}
+
+func TestAnEmptyV2DigestStillSaysWhatWasCovered(t *testing.T) {
+	e := newDigestEnv(t, true)
+	e.at(10, 0)
+	e.gw.notices = `{"notices":[]}`
+	e.gw.digest = `{"text":"","blocks":[],"quiet":["SP","учёба","дела","Telegram","обещания"],"nodata":[],"buttons":[],"empty":true,"stale":false,"legion_data":"ok"}`
+	send := sentDigest(t, e)
+	text := send.Form.Get("text")
+	if !strings.Contains(text, "✅ Без новостей: SP, учёба, дела, Telegram, обещания, решения") || !strings.Contains(text, "🏠 Хоумлаб") || strings.Contains(text, "Ничего срочного") {
+		t.Fatalf("unexpected empty digest:\n%s", text)
+	}
+	e = newDigestEnv(t, true)
+	e.at(10, 0)
+	e.gw.notices = `{"notices":[]}`
+	e.gw.digest = `{"text":"","blocks":[],"quiet":["Telegram"],"nodata":["SP","учёба"],"buttons":[],"empty":true,"stale":false,"legion_data":"missing"}`
+	text = sentDigest(t, e).Form.Get("text")
+	if !strings.Contains(text, "✅ Без новостей: Telegram, решения") || !strings.Contains(text, "⚠️ нет данных: SP, учёба, VPN") {
+		t.Fatalf("a source that is down is not «без новостей»:\n%s", text)
 	}
 }
 
@@ -301,7 +468,7 @@ func TestDigestWithApprovalsOffHasNoGatewayPart(t *testing.T) {
 	e := newDigestEnv(t, false)
 	send := sentDigest(t, e)
 	text := send.Form.Get("text")
-	if strings.Contains(text, "Шлюз") || strings.Contains(text, "Ничего срочного") || !strings.Contains(text, "Доброе утро") {
+	if strings.Contains(text, "Шлюз") || strings.Contains(text, "Ничего срочного") || !strings.Contains(text, "Сводка на ") {
 		t.Fatalf("unexpected digest:\n%s", text)
 	}
 	if e.gw.digestGets != 0 {
@@ -340,10 +507,13 @@ func TestChatDigestCommandCarriesTheKeyboard(t *testing.T) {
 	if !strings.Contains(text, "Сегодня в SP") || markup == "" {
 		t.Fatalf("/digest lost its part: %q %q", text, markup)
 	}
-	if n := lineCount(text); n > maxMessageLines {
-		t.Fatalf("/digest is %d lines", n)
+	if n := utf16Len(text); n > maxMessageChars {
+		t.Fatalf("/digest is %d characters", n)
 	}
-	if text, markup := e.bot.reply("/help"); markup != "" || strings.Contains(text, "Доброе утро") {
+	if !strings.HasPrefix(text, "<b>Сводка на ") {
+		t.Fatalf("/digest starts with the time, not the morning greeting: %q", text)
+	}
+	if text, markup := e.bot.reply("/help"); markup != "" || strings.Contains(text, "Сводка на ") {
 		t.Fatalf("a command other than /digest: %q", text)
 	}
 }

@@ -3,9 +3,10 @@
 // the host comes from the JSON config that NixOS generates.
 //
 //	statusbot serve  CONFIG   long-poll Telegram, answer commands, announce approvals
-//	statusbot digest CONFIG   send the digest once (run by a timer)
+//	statusbot digest CONFIG   send the morning digest once (run by a timer; only 09:00-13:00 Belgrade and at most once a
+//	                          Belgrade day, else nothing is sent)
 //	statusbot questions CONFIG  send the open owner questions once (18:00 timer; nothing when none are open)
-//	statusbot print  CONFIG   print the digest to stdout, for testing
+//	statusbot print  CONFIG   print the manual digest to stdout, for testing
 //
 // serve also runs the pollers that need no timer: reminders (reminders.go), how queued taps ended (digest.go), urgent
 // owner questions (questions.go), «пока тебя не было» and legion notices (away.go), and reports the owner's activity.
@@ -64,6 +65,17 @@ type Bot struct {
 	http   *http.Client
 	// apiBase is the Telegram Bot API root; empty means the real one (tests point it at a fake).
 	apiBase string
+	// clock is the time source (tests set it); nil means time.Now.
+	clock func() time.Time
+	// stampDir holds the once-a-day digest stamp (tests set it); empty means $CACHE_DIRECTORY, then /var/cache/statusbot.
+	stampDir string
+}
+
+func (b *Bot) clockNow() time.Time {
+	if b.clock != nil {
+		return b.clock()
+	}
+	return time.Now()
 }
 
 func main() {
@@ -92,8 +104,7 @@ func main() {
 	case "serve":
 		b.serve()
 	case "digest":
-		text, markup := b.digestMessage()
-		if err := b.sendMarkup(text, markup); err != nil {
+		if _, err := b.sendScheduledDigest(); err != nil {
 			log.Fatal(err)
 		}
 	case "questions":
@@ -152,9 +163,7 @@ func (b *Bot) send(text string) error { return b.sendMarkup(text, "") }
 
 // sendMarkup sends text with an inline keyboard (JSON, as keyboard() builds it); "" sends none.
 func (b *Bot) sendMarkup(text, markup string) error {
-	if len(text) > 4000 {
-		text = text[:4000] + "\n…"
-	}
+	text = fitTelegram(text)
 	form := url.Values{
 		"chat_id":    {strconv.FormatInt(b.chatID, 10)},
 		"text":       {text},

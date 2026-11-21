@@ -1481,6 +1481,9 @@ in {
       TimeoutStartSec = "5min";
     };
   };
+  # A homelab that was down at 10:00 and is up before 13:00 sends the digest once on boot (statusbot only sends inside
+  # 09:00-13:00 Belgrade and at most once a Belgrade day, so a later catch-up or a second run is a logged no-op).
+  systemd.timers.statusbot-digest.timerConfig.Persistent = true;
 
   # Owner questions (dispatcher T2.4c): the 18:00 batch. The same statusbot, user and Telegram env as the digest; it asks
   # the dispatcher gateway for the open questions and sends one message with option buttons, or nothing when none are

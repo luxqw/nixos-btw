@@ -1,16 +1,31 @@
 package main
 
-// The one-screen digest with buttons (dispatcher T2.4a). Once a day (statusbot-digest.timer, 10:00) and on
-// /digest, statusbot sends ONE message that fits a phone screen (at most maxMessageLines lines in all): a greeting,
-// the dispatcher gateway's part (what needs the owner today, Russian, built by the gateway from its cache of legion,
-// so it works while the laptop sleeps), then statusbot's own part as one or two short Russian lines (homelab, backups;
-// a third line only when approvals wait) and the inline keyboard the gateway asked for. /status and /backups keep the
-// long forms. statusbot counts its own lines first and asks the gateway for the rest (`?max_lines=N`).
+// The digest with buttons (dispatcher T2.4a, v2). Once a day (statusbot-digest.timer, 10:00) and on /digest,
+// statusbot sends ONE message in a fixed category order, each category with an emoji: the dispatcher gateway's
+// 📋 SP · 🎓 учёба · 🙋 ждут твоего действия · 💬 Telegram без ответа · 🤝 обещания (built by the gateway from its
+// cache of legion, so it works while the laptop sleeps), then statusbot's own 🔐 approvals, 🛰 VPN fleet and 🏠 homelab
+// and backups, and the inline keyboard the gateway asked for. A category with nothing to say is not drawn: the message
+// closes with «✅ Без новостей: …» naming them, and «⚠️ нет данных: …» naming the sources that could not be read, so
+// the owner always sees the full coverage. /status and /backups keep the long forms.
 //
-//	GET  {botUrl}/bot/digest?max_lines=N  {"text","buttons":[{"label","action_id","row"}],"empty","stale","legion_data",...}
+// There is no one-screen cap. The hard cap is Telegram's 4096 characters: the message is trimmed from the lowest
+// category up, one detail line at a time (counted in «…и ещё N»); a header, a line that belongs to a button, the own
+// lines and the closing lines are never dropped. statusbot tells the gateway how much room it has left
+// (`?max_chars=N`) and fits the whole message once more itself.
+//
+// The scheduled send (`statusbot digest`, the timer) goes out only inside the morning window (digestFrom..digestUntil,
+// Europe/Belgrade), with the greeting «☀️ Доброе утро · пт 21 ноября»: a run outside it (a switch that restarts the
+// timer at night) logs and exits 0 without sending, and so does a second scheduled run on the same Belgrade day (the
+// date of the last send is kept in the unit's cache directory, so a switch that restarts the timer at 11:00 after the
+// 10:00 send does not greet twice). /digest works at any time and starts «Сводка на HH:MM».
+//
+//	GET  {botUrl}/bot/digest?max_chars=N  {"text","blocks":[{"key","header","lines","more","essential","fixed","tail"}],"quiet":[],
+//	                                       "nodata":[],"buttons":[{"label","action_id","row"}],"empty","stale","legion_data",...}
 //	POST {botUrl}/bot/action/<id>         {} -> {"ok","status_text","state"}   (the owner tapped a button)
 //	GET  {botUrl}/bot/action-outcomes     [{"id","state","text"}]  taps answered «Сделаю…» that have finished since
 //	POST {botUrl}/bot/action-outcomes/<id>/sent  {}               the ack, after the line went out
+//
+// An older gateway answers only `text` (at most 15 lines, no `blocks`): its lines are shown as they are.
 //
 // A button is the gateway's action id: callback data "a:<id>". The gateway runs only ids it issued (a tap while
 // legion sleeps is queued there and answers «Сделаю, когда ноутбук проснётся»), so statusbot never decides what a
@@ -22,7 +37,8 @@ package main
 //
 // The gateway part is plain text from the gateway (which cleans and redacts it); it is HTML-escaped here. A gateway
 // that does not answer leaves statusbot's own part and one line «Шлюз не ответил». The digest is always sent: the
-// owner expects it every morning.
+// owner expects it every morning. «Показать всё» (the long per-category lists) is not offered: it needs a gateway
+// route that sends a second message, which is more than the digest is worth.
 
 import (
 	"encoding/json"
@@ -31,11 +47,15 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the morning window and the greeting are in Belgrade time, whatever zone data the host has
+	"unicode/utf16"
 )
 
 const (
@@ -46,8 +66,11 @@ const (
 	maxDigestRows  = 12
 	maxDigestCols  = 2
 	maxButtonLabel = 40
-	// maxMessageLines is one phone screen: every line of the whole message, greeting and own lines included.
-	maxMessageLines = 15
+	// maxMessageChars is Telegram's limit for one message (counted in UTF-16 units, of the HTML text sent).
+	maxMessageChars = 4096
+	// closingReserve is what the gateway's part leaves for the closing lines and the as-of note.
+	closingReserve  = 450
+	minGatewayChars = 300
 	maxOwnLineRunes = 110
 	// callback data is at most 64 bytes: "a:" + 12 hex.
 	actionPrefix = "a:"
@@ -58,6 +81,10 @@ const (
 	outcomePollSeconds = 30
 	// keyboardMemory bounds the message keyboards remembered between taps.
 	keyboardMemory = 64
+	// The scheduled digest goes out only from digestFrom (inclusive) to digestUntil (exclusive) o'clock in digestZone.
+	digestZone  = "Europe/Belgrade"
+	digestFrom  = 9
+	digestUntil = 13
 )
 
 var actionIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -68,21 +95,38 @@ type digestButton struct {
 	Row      int    `json:"row"`
 }
 
+// gatewayBlock is one drawn category of the gateway's part (digest.py `Block`): the header with its emoji, the detail
+// lines (the gateway shows at most five), how many more there are, and which lines may be trimmed: none when Essential,
+// else all but the first Fixed (the context of the category's buttons; an older gateway sends no `fixed`).
+type gatewayBlock struct {
+	Key       string   `json:"key"`
+	Header    string   `json:"header"`
+	Lines     []string `json:"lines"`
+	More      int      `json:"more"`
+	Essential bool     `json:"essential"`
+	Fixed     int      `json:"fixed"`
+	Tail      []string `json:"tail"`
+}
+
 type gatewayDigest struct {
 	Text       string         `json:"text"`
+	Blocks     []gatewayBlock `json:"blocks"`
+	Quiet      []string       `json:"quiet"`  // the gateway's categories with nothing to say
+	Nodata     []string       `json:"nodata"` // the sources it could not read
 	Buttons    []digestButton `json:"buttons"`
 	Empty      bool           `json:"empty"`
+	Stale      bool           `json:"stale"`
 	LegionData string         `json:"legion_data"` // ok | stale | missing ("" from an older gateway)
 	AsOfLabel  string         `json:"as_of_label"`
 }
 
-// fetchDigest reads /bot/digest, leaving maxLines lines for the gateway's part. The gateway part is optional for the
-// digest, so an error is a value, not fatal.
-func (a *approver) fetchDigest(maxLines int) (*gatewayDigest, error) {
-	if maxLines < 1 {
-		maxLines = 1
+// fetchDigest reads /bot/digest, leaving maxChars characters for the gateway's part. The gateway part is optional for
+// the digest, so an error is a value, not fatal.
+func (a *approver) fetchDigest(maxChars int) (*gatewayDigest, error) {
+	if maxChars < minGatewayChars {
+		maxChars = minGatewayChars
 	}
-	code, raw, err := a.gatewayVia(a.slow, "GET", "/bot/digest?max_lines="+strconv.Itoa(maxLines), nil)
+	code, raw, err := a.gatewayVia(a.slow, "GET", "/bot/digest?max_chars="+strconv.Itoa(maxChars), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -196,23 +240,32 @@ func composeOwnLines(homelabWrong, backupsWrong []string) []string {
 	return out
 }
 
-// approvalsShort is the digest's approvals line («🔐 Ждут решения: 2»), "" when nothing waits and the capture
-// queue is fine. The long form (digestLine) stays for other callers.
-func (a *approver) approvalsShort() string {
+// approvalsState is the digest's approvals line («🔐 ждут решения: 2», "" when nothing waits and the capture queue is
+// fine) and whether the answer is known: "" with false means the gateway could not be asked and nothing is remembered.
+func (a *approver) approvalsState() (string, bool) {
 	var parts []string
-	if first, _ := a.pendingFirstSeen(); len(first) > 0 {
+	first, err := a.pendingFirstSeen()
+	if len(first) > 0 {
 		parts = append(parts, "ждут решения: "+strconv.Itoa(len(first)))
 	}
 	if strings.Contains(a.queueSummary(), "⚠️") {
 		parts = append(parts, "⚠️ очередь заметок")
 	}
 	if len(parts) == 0 {
-		return ""
+		return "", err == nil
 	}
-	return ownLine("🔐 " + strings.Join(parts, " · "))
+	return ownLine("🔐 " + strings.Join(parts, " · ")), true
 }
 
-// emptyDigestLine is what an empty gateway digest says: nothing urgent only when the laptop's data is fresh.
+// approvalsShort is the digest's approvals line, "" when nothing waits (or nothing is known). The long form
+// (digestLine) stays for other callers.
+func (a *approver) approvalsShort() string {
+	line, _ := a.approvalsState()
+	return line
+}
+
+// emptyDigestLine is what an empty answer of an older gateway (no `blocks`) says: nothing urgent only when the
+// laptop's data is fresh.
 func emptyDigestLine(d *gatewayDigest) string {
 	switch d.LegionData {
 	case "missing":
@@ -226,9 +279,130 @@ func emptyDigestLine(d *gatewayDigest) string {
 	return "Ничего срочного."
 }
 
-// digestMessage is the digest: the HTML text (at most maxMessageLines lines) and the inline keyboard JSON ("" when
-// there is no button).
-func (b *Bot) digestMessage() (string, string) {
+// ── the message ───────────────────────────────────────────────────────────
+
+var (
+	weekdayRu = [7]string{"вс", "пн", "вт", "ср", "чт", "пт", "сб"}
+	monthRu   = [12]string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
+)
+
+// digestLocation is the owner's zone (the zone data is compiled in: `time/tzdata`).
+func digestLocation() *time.Location {
+	loc, err := time.LoadLocation(digestZone)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
+// inDigestWindow is true from 09:00 up to (not including) 13:00 Belgrade time: the hours in which the scheduled
+// digest may go out.
+func inDigestWindow(now time.Time) bool {
+	h := now.In(digestLocation()).Hour()
+	return h >= digestFrom && h < digestUntil
+}
+
+// digestHead is the first line: the greeting of the scheduled morning send, «Сводка на HH:MM» for /digest.
+func digestHead(now time.Time, scheduled bool) string {
+	t := now.In(digestLocation())
+	if scheduled {
+		return fmt.Sprintf("☀️ <b>Доброе утро</b> · %s %d %s", weekdayRu[t.Weekday()], t.Day(), monthRu[t.Month()-1])
+	}
+	return "<b>Сводка на " + t.Format("15:04") + "</b>"
+}
+
+// msgBlock is one category of the message as it is drawn. Every string is already HTML-escaped.
+type msgBlock struct {
+	header    string   // "" for lines that belong to no category (a gateway that did not answer, an older gateway)
+	lines     []string // details: trimmed from the end when the message does not fit
+	more      int      // details that were left out, said as «…и ещё N» under the lines
+	essential bool     // its lines are never trimmed (the context of a button, an own line)
+	fixed     int      // the first `fixed` lines are never trimmed (the buttons of a merged category)
+	tail      []string // never trimmed
+}
+
+func (m msgBlock) rendered() []string {
+	var out []string
+	if m.header != "" {
+		out = append(out, m.header)
+	}
+	out = append(out, m.lines...)
+	if m.more > 0 && len(m.lines) > 0 {
+		out = append(out, fmt.Sprintf("…и ещё %d", m.more))
+	}
+	return append(out, m.tail...)
+}
+
+func escapeAll(ss []string) []string {
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = html.EscapeString(s)
+	}
+	return out
+}
+
+func gatewayBlocks(bs []gatewayBlock) []msgBlock {
+	out := make([]msgBlock, 0, len(bs))
+	for _, b := range bs {
+		out = append(out, msgBlock{header: html.EscapeString(b.Header), lines: escapeAll(b.Lines), more: b.More,
+			essential: b.Essential, fixed: b.Fixed, tail: escapeAll(b.Tail)})
+	}
+	return out
+}
+
+// utf16Len is how Telegram counts the characters of a message.
+func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
+
+// coverageLines are the closing lines: what has no news, then what could not be read.
+func coverageLines(quiet, nodata []string) []string {
+	var out []string
+	if len(quiet) > 0 {
+		out = append(out, "✅ Без новостей: "+html.EscapeString(strings.Join(quiet, ", ")))
+	}
+	if len(nodata) > 0 {
+		out = append(out, "⚠️ нет данных: "+html.EscapeString(strings.Join(nodata, ", ")))
+	}
+	return out
+}
+
+// composeDigest joins the head, the categories and the closing lines, and trims it to Telegram's limit: the last
+// category that still has a detail line loses its last one first (counted in «…и ещё N»). Headers, essential lines,
+// tails and the closing lines are never dropped.
+func composeDigest(head string, blocks []msgBlock, closing []string) string {
+	join := func() string {
+		lines := []string{head}
+		for _, b := range blocks {
+			lines = append(lines, b.rendered()...)
+		}
+		return strings.Join(append(lines, closing...), "\n")
+	}
+	for utf16Len(join()) > maxMessageChars {
+		trimmed := false
+		for i := len(blocks) - 1; i >= 0; i-- {
+			if !blocks[i].essential && len(blocks[i].lines) > blocks[i].fixed {
+				blocks[i].lines = blocks[i].lines[:len(blocks[i].lines)-1]
+				blocks[i].more++
+				trimmed = true
+				break
+			}
+		}
+		if !trimmed {
+			break
+		}
+	}
+	return join()
+}
+
+// vpnFleetNodata is the 🛰 VPN-fleet category until the VPN digest runs on homelab (migration step 5.3b): there is no
+// source yet, so the closing line says «нет данных: VPN». The day a source exists it becomes a block here.
+const vpnFleetNodata = "VPN"
+
+// digestMessage is the manual digest (/digest, `statusbot print`): HTML text (at most 4096 characters) and the inline
+// keyboard JSON ("" when there is no button).
+func (b *Bot) digestMessage() (string, string) { return b.digestMessageAt(b.clockNow(), false) }
+
+// digestMessageAt builds the digest as of `now`; `scheduled` is the morning send (the greeting) as against a manual one.
+func (b *Bot) digestMessageAt(now time.Time, scheduled bool) (string, string) {
 	var a *approver
 	if b.cfg.Approvals.BotURL != "" {
 		var err error
@@ -237,35 +411,113 @@ func (b *Bot) digestMessage() (string, string) {
 			a = nil
 		}
 	}
+	head := digestHead(now, scheduled)
 	own := b.homelabLines()
+	var (
+		blocks, tailBlocks []msgBlock
+		quiet, nodata      []string
+		markup, label      string
+	)
 	if a != nil {
-		if l := a.approvalsShort(); l != "" {
-			own = append(own, l)
+		approvals, known := a.approvalsState()
+		if approvals != "" {
+			tailBlocks = append(tailBlocks, msgBlock{header: approvals, essential: true})
 		}
-	}
-	lines := []string{"☀️ <b>Доброе утро</b>"}
-	markup := ""
-	if a != nil {
-		room := maxMessageLines - len(lines) - len(own)
+		room := maxMessageChars - utf16Len(head) - utf16Len(strings.Join(own, "\n")) - utf16Len(approvals) - closingReserve
 		d, err := a.fetchDigest(room)
 		switch {
 		case err != nil:
 			log.Printf("digest: gateway: %v", err)
-			lines = append(lines, "⚠️ Шлюз не ответил")
-		case d.Empty || strings.TrimSpace(d.Text) == "":
-			lines = append(lines, emptyDigestLine(d))
+			blocks = append(blocks, msgBlock{lines: []string{"⚠️ Шлюз не ответил"}, essential: true})
+		case d.Blocks == nil: // an older gateway: its text (at most 15 lines) as it is
+			text := []string{emptyDigestLine(d)}
+			if !d.Empty && strings.TrimSpace(d.Text) != "" {
+				text = strings.Split(strings.TrimSpace(d.Text), "\n")
+				markup = digestKeyboard(d.Buttons)
+			}
+			blocks = append(blocks, msgBlock{lines: escapeAll(text), essential: true})
 		default:
-			text := strings.Split(strings.TrimSpace(d.Text), "\n")
-			if len(text) > room { // the gateway has its own cap; a gateway that ignores ours is cut here
-				text = text[:max(room, 1)]
-			}
-			for _, l := range text {
-				lines = append(lines, html.EscapeString(l))
-			}
+			blocks = gatewayBlocks(d.Blocks)
+			quiet, nodata = d.Quiet, d.Nodata
 			markup = digestKeyboard(d.Buttons)
+			if d.Stale {
+				label = d.AsOfLabel
+			}
+		}
+		if approvals == "" && known {
+			quiet = append(quiet, "решения")
+		} else if approvals == "" {
+			nodata = append(nodata, "решения")
 		}
 	}
-	return strings.Join(append(lines, own...), "\n"), markup
+	nodata = append(nodata, vpnFleetNodata)
+	blocks = append(blocks, tailBlocks...)
+	if len(own) > 0 {
+		blocks = append(blocks, msgBlock{header: own[0], lines: own[1:], essential: true})
+	}
+	closing := coverageLines(quiet, nodata)
+	if label != "" {
+		closing = append(closing, html.EscapeString(label))
+	}
+	return composeDigest(head, blocks, closing), markup
+}
+
+// sendScheduledDigest is `statusbot digest` (the 10:00 timer): the morning digest, only inside the morning window. A
+// run outside it (a switch that restarted the timer at night, a late catch-up) logs and sends nothing.
+func (b *Bot) sendScheduledDigest() (bool, error) {
+	now := b.clockNow()
+	if !inDigestWindow(now) {
+		log.Printf("digest: %s is outside the morning window %02d:00-%02d:00 (%s); nothing sent",
+			now.In(digestLocation()).Format("15:04"), digestFrom, digestUntil, digestZone)
+		return false, nil
+	}
+	today := now.In(digestLocation()).Format("2006-01-02")
+	if last := b.digestStampRead(); last == today {
+		log.Printf("digest: already sent today (%s); nothing sent", today)
+		return false, nil
+	}
+	text, markup := b.digestMessageAt(now, true)
+	if err := b.sendMarkup(text, markup); err != nil {
+		return true, err // no stamp: a later run in the window tries again
+	}
+	if err := b.digestStampWrite(today); err != nil {
+		log.Printf("digest: sent, but the once-a-day stamp could not be written: %v", err)
+	}
+	return true, nil
+}
+
+// digestStampFile is where the date of the last scheduled send is kept: the unit's CacheDirectory (CACHE_DIRECTORY,
+// systemd's /var/cache/statusbot), which survives between runs.
+func (b *Bot) digestStampFile() string {
+	dir := b.stampDir
+	if dir == "" {
+		dir = strings.SplitN(os.Getenv("CACHE_DIRECTORY"), ":", 2)[0]
+	}
+	if dir == "" {
+		dir = "/var/cache/statusbot"
+	}
+	return filepath.Join(dir, "digest-sent")
+}
+
+// digestStampRead is the Belgrade date (YYYY-MM-DD) of the last scheduled send, "" when unknown.
+func (b *Bot) digestStampRead() string {
+	raw, err := os.ReadFile(b.digestStampFile())
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func (b *Bot) digestStampWrite(day string) error {
+	f := b.digestStampFile()
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		return err
+	}
+	tmp := f + ".tmp"
+	if err := os.WriteFile(tmp, []byte(day+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, f)
 }
 
 // ── taps ──────────────────────────────────────────────────────────────────
