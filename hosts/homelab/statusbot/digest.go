@@ -635,7 +635,9 @@ func (a *approver) answer(id, text string) {
 }
 
 // runTap POSTs the tap and edits the tapped row with what came back: «✅» done, «🕓» queued (the laptop sleeps),
-// «⏳» still running, «⚠️ why» for a refusal. A gateway that does not answer leaves a pressable «⚠️ …» button.
+// «⏳» still running, «⚠️ why» for a refusal. A gateway that does not answer leaves a pressable «⚠️ …» button. A promise
+// button's answer carries more: the mark with the line's number and the outcome («✅ 1 · в SP», «✖ 2 · убрано»), the line to
+// strike through (`line`), a «↩ N · вернуть» button (`undo`) and, after an undo, the buttons to put back (`restore`).
 func (a *approver) runTap(cq callbackQuery, id string) {
 	code, raw, err := a.gatewayVia(a.tapc, "POST", "/bot/action/"+id, struct{}{})
 	if err != nil || code >= 500 {
@@ -651,6 +653,23 @@ func (a *approver) runTap(cq callbackQuery, id string) {
 		// same decision (the other options of a question), which go away with it.
 		Mark     string   `json:"mark"`
 		Siblings []string `json:"siblings"`
+		// DoneGlyph replaces the «✅» of a done mark («✖» for «Не надо»).
+		DoneGlyph string `json:"done_glyph"`
+		Line      *struct {
+			N       int    `json:"n"`
+			Outcome string `json:"outcome"`
+		} `json:"line"`
+		Undo *struct {
+			ActionID string `json:"action_id"`
+			Label    string `json:"label"`
+		} `json:"undo"`
+		Restore *struct {
+			N       int `json:"n"`
+			Buttons []struct {
+				Label    string `json:"label"`
+				ActionID string `json:"action_id"`
+			} `json:"buttons"`
+		} `json:"restore"`
 	}
 	_ = json.Unmarshal(raw, &res)
 	text := strings.TrimSpace(res.StatusText)
@@ -663,7 +682,34 @@ func (a *approver) runTap(cq callbackQuery, id string) {
 	}
 	switch res.State {
 	case "done":
-		a.markTapped(cq, "✅ "+label, false, res.Siblings...)
+		if r := res.Restore; r != nil && r.N > 0 {
+			var back []button
+			for _, b := range r.Buttons {
+				if actionIDRe.MatchString(b.ActionID) && strings.TrimSpace(b.Label) != "" {
+					back = append(back, button{Text: cutRunes(strings.TrimSpace(b.Label), maxButtonLabel), CallbackData: actionPrefix + b.ActionID})
+				}
+			}
+			if len(back) > 0 {
+				a.editTapped(cq, "", tapEdit{restore: back, unstrike: r.N})
+				return
+			}
+		}
+		glyph := "✅"
+		if g := strings.TrimSpace(res.DoneGlyph); g != "" && runeLen(g) <= 2 {
+			glyph = g
+		}
+		ed := tapEdit{siblings: res.Siblings}
+		if l := res.Line; l != nil && l.N > 0 && strings.TrimSpace(l.Outcome) != "" {
+			ed.strike = &tapLine{N: l.N, Outcome: strings.TrimSpace(l.Outcome)}
+		}
+		if u := res.Undo; u != nil && actionIDRe.MatchString(u.ActionID) {
+			ul := strings.TrimSpace(u.Label)
+			if ul == "" {
+				ul = "↩ вернуть"
+			}
+			ed.undo = &button{Text: cutRunes(ul, maxButtonLabel), CallbackData: actionPrefix + u.ActionID}
+		}
+		a.editTapped(cq, glyph+" "+label, ed)
 	case "queued":
 		a.markTapped(cq, "🕓 "+label, false, res.Siblings...)
 	case "running":
@@ -688,11 +734,27 @@ func tappedLabel(cq callbackQuery) string {
 	return "Готово"
 }
 
+// tapEdit is what a tap changes in the message besides the tapped row's mark.
+type tapEdit struct {
+	retry    bool     // the button keeps its action id so it can be pressed again
+	siblings []string // the other buttons of the same decision, which go away with it
+	undo     *button  // «↩ N · вернуть»: stays in the row beside the mark
+	strike   *tapLine // the promise line to strike through, with the outcome after it
+	restore  []button // after an undo: the buttons that replace the row
+	unstrike int      // after an undo: the promise whose line is struck through no more
+}
+
 // markTapped replaces the tapped button's keyboard row with one button «mark» (inert, so nobody presses twice; with
-// retry the button keeps its action id so it can be pressed again). Edits go through one remembered keyboard per
-// message, under a lock, so two taps in flight on the same message do not undo each other's mark. A message whose
-// keyboard is not there is left alone.
+// retry the button keeps its action id so it can be pressed again).
 func (a *approver) markTapped(cq callbackQuery, mark string, retry bool, siblings ...string) {
+	a.editTapped(cq, mark, tapEdit{retry: retry, siblings: siblings})
+}
+
+// editTapped is markTapped with the rest of a tap's edit: an undo button beside the mark, the promise line struck through
+// (or the strike taken off after an undo) and the row put back. Edits go through one remembered keyboard and text per message,
+// under a lock, so two taps in flight on the same message do not undo each other's changes. A message whose keyboard is not
+// there is left alone; one whose text is not there (older than 48 h) gets the keyboard edit only.
+func (a *approver) editTapped(cq callbackQuery, mark string, ed tapEdit) {
 	if cq.Message == nil {
 		return
 	}
@@ -709,7 +771,7 @@ func (a *approver) markTapped(cq callbackQuery, mark string, retry bool, sibling
 	out := make([][]button, 0, len(rows))
 	found := false
 	sib := map[string]bool{}
-	for _, s := range siblings {
+	for _, s := range ed.siblings {
 		if actionIDRe.MatchString(s) {
 			sib[actionPrefix+s], sib[noopPrefix+s] = true, true
 		}
@@ -730,28 +792,77 @@ func (a *approver) markTapped(cq callbackQuery, mark string, retry bool, sibling
 			continue
 		}
 		found = true
+		if len(ed.restore) > 0 {
+			out = append(out, ed.restore)
+			continue
+		}
 		data := noopPrefix + id
-		if retry {
+		if ed.retry {
 			data = actionPrefix + id
 		}
-		out = append(out, []button{{Text: cutRunes(mark, maxButtonLabel), CallbackData: data}})
+		newRow := []button{{Text: cutRunes(mark, maxButtonLabel), CallbackData: data}}
+		if ed.undo != nil {
+			newRow = append(newRow, *ed.undo)
+		}
+		out = append(out, newRow)
 	}
 	if !found {
 		return
 	}
-	err := a.b.api("editMessageReplyMarkup", url.Values{
-		"chat_id":      {strconv.FormatInt(a.b.chatID, 10)},
-		"message_id":   {strconv.FormatInt(cq.Message.MessageID, 10)},
-		"reply_markup": {keyboard(out...)},
-	}, nil)
-	if err != nil && !editIsFinal(err) {
-		log.Print(err)
-		return
+	mid := cq.Message.MessageID
+	base, haveText := a.txt[mid]
+	if !haveText && cq.Message.Text != "" {
+		base, haveText = tgText{Text: cq.Message.Text, Entities: cq.Message.Entities}, true
+	}
+	var next tgText
+	changed := false
+	if haveText {
+		switch {
+		case ed.strike != nil:
+			next, changed = strikeLine(base, ed.strike.N, ed.strike.Outcome)
+		case ed.unstrike > 0:
+			next, changed = unstrikeLine(base, ed.unstrike)
+		}
+		if changed && utf16Len(next.Text) > maxMessageChars {
+			changed = false
+		}
+	}
+	if changed {
+		raw, _ := json.Marshal(next.Entities)
+		err := a.b.api("editMessageText", url.Values{
+			"chat_id":                  {strconv.FormatInt(a.b.chatID, 10)},
+			"message_id":               {strconv.FormatInt(mid, 10)},
+			"text":                     {next.Text},
+			"entities":                 {string(raw)},
+			"disable_web_page_preview": {"true"},
+			"reply_markup":             {keyboard(out...)},
+		}, nil)
+		if err != nil && !editIsFinal(err) {
+			log.Print(err)
+			changed = false // the text could not be changed: the keyboard still is
+		}
+	}
+	if !changed {
+		err := a.b.api("editMessageReplyMarkup", url.Values{
+			"chat_id":      {strconv.FormatInt(a.b.chatID, 10)},
+			"message_id":   {strconv.FormatInt(mid, 10)},
+			"reply_markup": {keyboard(out...)},
+		}, nil)
+		if err != nil && !editIsFinal(err) {
+			log.Print(err)
+			return
+		}
 	}
 	if len(a.kb) >= keyboardMemory {
 		a.kb = map[int64][][]button{}
 	}
-	a.kb[cq.Message.MessageID] = out
+	a.kb[mid] = out
+	if changed {
+		if len(a.txt) >= keyboardMemory {
+			a.txt = map[int64]tgText{}
+		}
+		a.txt[mid] = next
+	}
 }
 
 // ── outcomes ──────────────────────────────────────────────────────────────

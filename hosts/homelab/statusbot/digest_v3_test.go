@@ -129,7 +129,7 @@ func goldenInputs(t *testing.T) map[string]goldenCase {
 // empty day (10:00 and /digest), a failed source without a top item, and more than five items.
 func TestGoldenDigests(t *testing.T) {
 	cases := goldenInputs(t)
-	for _, name := range []string{"mock-a", "empty-day", "empty-day-manual", "failed-source-no-top", "more-and-approvals"} {
+	for _, name := range []string{"mock-a", "empty-day", "empty-day-manual", "failed-source-no-top", "more-and-approvals", "mock-a-failed"} {
 		c, ok := cases[name]
 		if !ok {
 			t.Fatalf("golden input %s.json is missing", name)
@@ -173,6 +173,7 @@ func TestMockAShape(t *testing.T) {
 		"• Страховка · <i>просрочено с 17.11</i>",
 		"",
 		"🎓 <b>Учёба</b>",
+		`• <a href="https://app.t3.codes/threads/env-1/th-stream-a-study">План сдачи предметов ещё не составлен</a>`,
 		"• Чт 26.11 18:00 — 2-й коллоквиум, NoSQL Databases",
 		"<i>ауд. E02, практика в Neo4j</i>",
 		"",
@@ -189,7 +190,8 @@ func TestMockAShape(t *testing.T) {
 		`<i><a href="https://app.t3.codes/threads/env-1/th-mia">AI-модель Mia</a> · ⚠️ срок был 18.11, ещё актуально?</i>`,
 		"🛰 <b>VPN: ждёт решения</b> (дайджест 06:48)\n• Смени IP фронтов: Германия 4 (lapa), ВТОРАЯ · ЗАПАС\n",
 		"🤝 <b>Новые обещания</b>\n1. Починить VPN Нику · <i>Nik, 04.11</i>\n",
-		"<blockquote expandable>уже в работе: 1\n«Добавить локацию Россия в лапу» → тред «VPN: единый план»</blockquote>",
+		"3. Проверить проблему с флудом · <i>Eg, 18.11</i>\n<blockquote expandable>…ещё 1\n4. Проверить фото/вопрос от Mr Bb · <i>Jenkins, 20.11</i></blockquote>\n",
+		"<blockquote expandable>уже в работе: 1\n5. «Добавить локацию Россия в лапу» → тред «VPN: единый план»</blockquote>",
 	} {
 		if !strings.Contains(text, w) {
 			t.Errorf("the message lacks %q:\n%s", w, text)
@@ -210,8 +212,9 @@ func TestMockAShape(t *testing.T) {
 		}
 	}
 	rows := markupRows(t, markup)
-	if len(rows) != 5 || len(rows[0]) != 3 || len(rows[4]) != 1 || rows[0][0].Text != "1 · В задачу" || rows[0][1].Text != "Уже есть" || rows[0][2].Text != "✖" ||
-		rows[4][0].Text != "«Россия в лапу» — это другое" {
+	// two buttons per row, the number on every button, buttons only for the three visible promises and the note's line
+	if len(rows) != 4 || len(rows[0]) != 2 || len(rows[3]) != 1 || rows[0][0].Text != "1 · В задачу" || rows[0][1].Text != "1 · Не надо" ||
+		rows[2][1].Text != "3 · Не надо" || rows[3][0].Text != "5 · это другое" {
 		t.Fatalf("the keyboard is not mock A's: %+v", rows)
 	}
 }
@@ -229,7 +232,7 @@ func TestEmptyDayAndTheHead(t *testing.T) {
 	// a source that failed is not «nothing planned»
 	in := cases["empty-day"].input(t)
 	in.VPNFailed = true
-	if text, _ = composeDigest(in); strings.Contains(text, "ничего не запланировано") || !strings.HasSuffix(text, "\n\n⚠️ не смог прочитать: VPN") {
+	if text, _ = composeDigest(in); strings.Contains(text, "ничего не запланировано") || !strings.HasSuffix(text, "\n\n⚠️ не смог прочитать: VPN") { // alone: the line is the last block of the message too
 		t.Fatalf("%q", text)
 	}
 	// the head: a top item, escaped; none leaves no «главное»
@@ -245,13 +248,15 @@ func TestEmptyDayAndTheHead(t *testing.T) {
 
 func TestFailedSourcesAreOneLineMergedWithStatusbotsOwn(t *testing.T) {
 	text, _ := composeDigest(goldenInputs(t)["failed-source-no-top"].input(t))
-	if !strings.Contains(text, "\n\n⚠️ не смог прочитать: SP, учёба, VPN\n\n<i>по состоянию на 08:55</i>") || strings.Contains(text, "главное") || strings.Contains(text, "ничего не запланировано") {
+	// the line sits right under the head, before the sections (never next to the keyboard), the as-of note stays last
+	if !strings.HasPrefix(text, "<b>☀️ Вс 22.11</b>\n\n⚠️ не смог прочитать: SP, учёба, VPN\n\n🙋 <b>Ждут тебя</b>") || !strings.HasSuffix(text, "\n\n<i>по состоянию на 08:55</i>") ||
+		strings.Contains(text, "главное") || strings.Contains(text, "ничего не запланировано") {
 		t.Fatalf("unexpected message:\n%s", text)
 	}
 	in := goldenInputs(t)["failed-source-no-top"].input(t)
 	in.GW.Failed = []string{"SP", "VPN"} // a name the gateway and statusbot both give is said once
 	in.GWDown, in.ApprovalsUnknown = true, true
-	if text, _ = composeDigest(in); !strings.Contains(text, "⚠️ не смог прочитать: SP, VPN, шлюз, решения\n") {
+	if text, _ = composeDigest(in); !strings.HasPrefix(text, "<b>☀️ Вс 22.11</b>\n\n⚠️ не смог прочитать: SP, VPN, шлюз, решения\n\n") {
 		t.Fatalf("unexpected message:\n%s", text)
 	}
 }
@@ -285,7 +290,7 @@ func TestMoreItemsApprovalsLinksAndPromiseButtons(t *testing.T) {
 		}
 		got = append(got, strings.Join(labels, "|"))
 	}
-	if want := "Да|Нет;1 · В задачу|Уже есть|✖;5 · В задачу|Уже есть|✖"; strings.Join(got, ";") != want {
+	if want := "Да|Нет;1 · В задачу|1 · Не надо;5 · В задачу|5 · Не надо"; strings.Join(got, ";") != want {
 		t.Fatalf("keyboard %q, want %q", strings.Join(got, ";"), want)
 	}
 }
@@ -509,7 +514,7 @@ func TestDigestWithAV3GatewayEndToEnd(t *testing.T) {
 	if strings.Contains(text, "Без новостей") || strings.Contains(text, "нет данных") || strings.Contains(text, "🛰") {
 		t.Fatalf("v3 has no coverage lines and no VPN block without a configured source:\n%s", text)
 	}
-	if rows := markupOf(t, send.Form); len(rows) != 5 || len(rows[0]) != 3 {
+	if rows := markupOf(t, send.Form); len(rows) != 4 || len(rows[0]) != 2 {
 		t.Fatalf("keyboard: %+v", rows)
 	}
 	// a scheduled send says the date
@@ -521,8 +526,8 @@ func TestDigestWithAV3GatewayEndToEnd(t *testing.T) {
 	if sends := e.tg.of("sendMessage"); len(sends) != 2 || !strings.HasPrefix(sends[1].Form.Get("text"), "<b>☀️ Пт 20.11 · главное: страховка (висит с 17.11)</b>\n\n") {
 		t.Fatalf("the scheduled head is wrong at %v: %+v", now, sends)
 	}
-	// the tap path is unchanged: three buttons in a row, the pressed row is replaced by the mark
-	cq := digestCb(testOwner, testOwner, 7, "a:a00000000001", []button{{Text: "1 · В задачу", CallbackData: "a:a00000000001"}, {Text: "Уже есть", CallbackData: "a:a00000000002"}, {Text: "✖", CallbackData: "a:a00000000003"}})
+	// the tap path is unchanged: two buttons in a row, the pressed row is replaced by the mark
+	cq := digestCb(testOwner, testOwner, 7, "a:a00000000001", []button{{Text: "1 · В задачу", CallbackData: "a:a00000000001"}, {Text: "1 · Не надо", CallbackData: "a:a00000000002"}})
 	e.tap(cq)
 	if got := lastEdit(t, e); len(got) != 1 || got[0][0].Text != "✅ 1 · В задачу" {
 		t.Fatalf("the pressed row: %+v", got)
@@ -742,16 +747,17 @@ func btn(label string, id int, row int, section string) digestButton {
 	return digestButton{Label: label, ActionID: fmt.Sprintf("e%011x", id), Row: row, Section: section}
 }
 
-// promiseRows is the gateway's buttons for promises 1..n (three per row, from row `row0`) and `others` «это другое» rows after them.
+// promiseRows is the gateway's buttons for promises 1..n (two per row, from row `row0`) and `others` «N · это другое» rows after
+// them (the note's lines are numbered on after the promises).
 func promiseRows(n, others, row0 int) []digestButton {
 	var bs []digestButton
 	id := row0 * 10
 	for i := 1; i <= n; i++ {
-		bs = append(bs, btn(fmt.Sprintf("%d · В задачу", i), id+1, row0+i-1, keyPromises), btn("Уже есть", id+2, row0+i-1, keyPromises), btn("✖", id+3, row0+i-1, keyPromises))
+		bs = append(bs, btn(fmt.Sprintf("%d · В задачу", i), id+1, row0+i-1, keyPromises), btn(fmt.Sprintf("%d · Не надо", i), id+2, row0+i-1, keyPromises))
 		id += 10
 	}
 	for i := 0; i < others; i++ {
-		bs = append(bs, btn(fmt.Sprintf("«Обещание %d» — это другое", i+1), id+1, row0+n+i, keyPromises))
+		bs = append(bs, btn(fmt.Sprintf("%d · это другое", n+i+1), id+1, row0+n+i, keyPromises))
 		id += 10
 	}
 	return bs
@@ -772,7 +778,7 @@ func promiseSection(visible, hidden, note int, width int) v3Section {
 	if note > 0 {
 		s.Note = &v3Expand{Label: fmt.Sprintf("уже в работе: %d", note)}
 		for i := 1; i <= note; i++ {
-			s.Note.Items = append(s.Note.Items, v3Item{Primary: fmt.Sprintf("«Обещание %d» → тред", i)})
+			s.Note.Items = append(s.Note.Items, v3Item{N: visible + hidden + i, Primary: fmt.Sprintf("«Обещание %d» → тред", i)})
 		}
 	}
 	return s
@@ -829,10 +835,10 @@ func TestEveryRowOfAnAveragePlanReachesTheKeyboard(t *testing.T) {
 // When the buttons are over Telegram's limit, promises become invisible (text lines and buttons together); no row is dropped alone.
 func TestWhenTheButtonsDoNotFitFewerPromisesAreVisible(t *testing.T) {
 	var bs []digestButton
-	for i := 0; i < 40; i++ { // 80 question buttons
+	for i := 0; i < 42; i++ { // 84 question buttons
 		bs = append(bs, btn("Да", i*10+1, i, "questions"), btn("Нет", i*10+2, i, "questions"))
 	}
-	bs = append(bs, promiseRows(5, 8, 40)...) // 15 + 8 buttons: 103 in all
+	bs = append(bs, promiseRows(5, 8, 42)...) // 10 + 8 buttons: 102 in all
 	q := v3Section{Key: "questions", Emoji: "❓", Title: "Вопросы к тебе: 40", Order: 30, Items: []v3Item{{N: 1, Primary: "Вопрос"}}}
 	gw := &gatewayDigest{Version: 3, V3: []v3Section{q, promiseSection(5, 0, 8, 10)}, Buttons: bs}
 	text, markup := composeDigest(digestInput{Now: belgrade(10, 0), Scheduled: true, GW: gw})
@@ -841,8 +847,8 @@ func TestWhenTheButtonsDoNotFitFewerPromisesAreVisible(t *testing.T) {
 	for _, r := range rows {
 		total += len(r)
 	}
-	if total > maxBriefButtons || len(rows) != 40+4+8 {
-		t.Fatalf("%d buttons in %d rows, want at most 100 in 52 (promise 5 demoted, every other row kept)", total, len(rows))
+	if total > maxBriefButtons || len(rows) != 42+4+8 {
+		t.Fatalf("%d buttons in %d rows, want at most 100 in 54 (promise 5 demoted, every other row kept)", total, len(rows))
 	}
 	if strings.Contains(markup, "5 · В задачу") || !strings.Contains(markup, "4 · В задачу") {
 		t.Error("the last visible promise is the one that gives way")
@@ -855,14 +861,14 @@ func TestWhenTheButtonsDoNotFitFewerPromisesAreVisible(t *testing.T) {
 
 func TestPlanButtonsFollowsTheVisiblePromisesAndTheNoteLines(t *testing.T) {
 	bs := promiseRows(3, 3, 0)
-	bs = append(bs, btn("Уже есть", 900, 20, keyPromises), btn("✖", 901, 20, keyPromises)) // a row that lost its «N · В задачу»
+	bs = append(bs, btn("Уже есть", 900, 20, keyPromises), btn("✖", 901, 20, keyPromises)) // a row that lost its number: dropped
 	sec := promiseSection(2, 1, 2, 5)                                                      // promises 1,2 visible, 3 collapsed, two note lines
 	got := planButtons(bs, []v3Section{sec})
 	var labels []string
 	for _, b := range got {
 		labels = append(labels, b.Label)
 	}
-	want := "1 · В задачу|Уже есть|✖|2 · В задачу|Уже есть|✖|«Обещание 1» — это другое|«Обещание 2» — это другое"
+	want := "1 · В задачу|1 · Не надо|2 · В задачу|2 · Не надо|4 · это другое|5 · это другое" // note lines are 4 and 5
 	if strings.Join(labels, "|") != want {
 		t.Fatalf("%s\nwant %s", strings.Join(labels, "|"), want)
 	}

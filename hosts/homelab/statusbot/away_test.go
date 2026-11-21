@@ -172,15 +172,7 @@ func messageBy(from, chat int64, text string) update {
 func tapFrom(from, chat int64, data string) update {
 	cq := &callbackQuery{ID: "cb1", Data: data}
 	cq.From.ID = from
-	cq.Message = &struct {
-		MessageID int64 `json:"message_id"`
-		Chat      struct {
-			ID int64 `json:"id"`
-		} `json:"chat"`
-		ReplyMarkup *struct {
-			InlineKeyboard [][]button `json:"inline_keyboard"`
-		} `json:"reply_markup"`
-	}{MessageID: 7}
+	cq.Message = &cbMessage{MessageID: 7}
 	cq.Message.Chat.ID = chat
 	return update{CallbackQuery: cq}
 }

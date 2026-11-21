@@ -234,16 +234,22 @@ type callbackQuery struct {
 	From struct {
 		ID int64 `json:"id"`
 	} `json:"from"`
-	Message *struct {
-		MessageID int64 `json:"message_id"`
-		Chat      struct {
-			ID int64 `json:"id"`
-		} `json:"chat"`
-		ReplyMarkup *struct {
-			InlineKeyboard [][]button `json:"inline_keyboard"`
-		} `json:"reply_markup"`
-	} `json:"message"`
-	Data string `json:"data"`
+	Message *cbMessage `json:"message"`
+	Data    string     `json:"data"`
+}
+
+// cbMessage is the message a pressed button sits on. Text and Entities are the message as Telegram shows it (a message too old
+// to be edited has none): a tap that strikes a promise's line through edits the text through them (tapline.go).
+type cbMessage struct {
+	MessageID int64 `json:"message_id"`
+	Chat      struct {
+		ID int64 `json:"id"`
+	} `json:"chat"`
+	Text        string     `json:"text"`
+	Entities    []tgEntity `json:"entities"`
+	ReplyMarkup *struct {
+		InlineKeyboard [][]button `json:"inline_keyboard"`
+	} `json:"reply_markup"`
 }
 
 type update struct {

@@ -1,0 +1,40 @@
+{
+  "inline_keyboard": [
+    [
+      {
+        "text": "1 · В задачу",
+        "callback_data": "a:a00000000001"
+      },
+      {
+        "text": "1 · Не надо",
+        "callback_data": "a:a00000000002"
+      }
+    ],
+    [
+      {
+        "text": "2 · В задачу",
+        "callback_data": "a:a00000000003"
+      },
+      {
+        "text": "2 · Не надо",
+        "callback_data": "a:a00000000004"
+      }
+    ],
+    [
+      {
+        "text": "3 · В задачу",
+        "callback_data": "a:a00000000005"
+      },
+      {
+        "text": "3 · Не надо",
+        "callback_data": "a:a00000000006"
+      }
+    ],
+    [
+      {
+        "text": "5 · это другое",
+        "callback_data": "a:a00000000007"
+      }
+    ]
+  ]
+}

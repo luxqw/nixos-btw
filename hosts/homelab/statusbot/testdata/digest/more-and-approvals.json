@@ -37,14 +37,11 @@
       {"label": "Да", "action_id": "b00000000001", "row": 0, "section": "questions"},
       {"label": "Нет", "action_id": "b00000000002", "row": 0, "section": "questions"},
       {"label": "1 · В задачу", "action_id": "b00000000003", "row": 1, "section": "promises"},
-      {"label": "Уже есть", "action_id": "b00000000004", "row": 1, "section": "promises"},
-      {"label": "✖", "action_id": "b00000000005", "row": 1, "section": "promises"},
-      {"label": "5 · В задачу", "action_id": "b00000000006", "row": 2, "section": "promises"},
-      {"label": "Уже есть", "action_id": "b00000000007", "row": 2, "section": "promises"},
-      {"label": "✖", "action_id": "b00000000008", "row": 2, "section": "promises"},
-      {"label": "6 · В задачу", "action_id": "b00000000009", "row": 3, "section": "promises"},
-      {"label": "Уже есть", "action_id": "b0000000000a", "row": 3, "section": "promises"},
-      {"label": "✖", "action_id": "b0000000000b", "row": 3, "section": "promises"}
+      {"label": "1 · Не надо", "action_id": "b00000000004", "row": 1, "section": "promises"},
+      {"label": "5 · В задачу", "action_id": "b00000000005", "row": 2, "section": "promises"},
+      {"label": "5 · Не надо", "action_id": "b00000000006", "row": 2, "section": "promises"},
+      {"label": "6 · В задачу", "action_id": "b00000000007", "row": 3, "section": "promises"},
+      {"label": "6 · Не надо", "action_id": "b00000000008", "row": 3, "section": "promises"}
     ],
     "text": "", "empty": false, "stale": false, "legion_data": "ok"
   }

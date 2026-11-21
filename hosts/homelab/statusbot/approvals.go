@@ -136,6 +136,7 @@ type approver struct {
 	wg   sync.WaitGroup
 	kbMu sync.Mutex
 	kb   map[int64][][]button
+	txt  map[int64]tgText // the text last drawn for a message the bot edited the same way (tapline.go)
 
 	// the owner-activity report (away.go): at most one in flight; awayKick wakes the away poller when a report made a message
 	activityBusy atomic.Bool
@@ -155,6 +156,7 @@ func newApprover(b *Bot) (*approver, error) {
 		slow:     &http.Client{Timeout: digestTimeout},
 		tapc:     &http.Client{Timeout: tapTimeout},
 		kb:       map[int64][][]button{},
+		txt:      map[int64]tgText{},
 		awayKick: make(chan struct{}, 1),
 		now:      time.Now,
 		owner:    c.OwnerID,

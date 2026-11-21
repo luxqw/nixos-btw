@@ -26,10 +26,11 @@ import (
 const (
 	// maxVisibleItems is the gateway's cap of items drawn per section; statusbot keeps it when it adds an own item.
 	maxVisibleItems = 5
-	// maxBriefButtons is Telegram's limit of buttons in one inline keyboard (the gateway sends at most 60); a row holds at most
-	// maxBriefCols of them: a promise row is «N · В задачу | Уже есть | ✖».
+	// maxBriefButtons is Telegram's limit of buttons in one inline keyboard (the gateway sends at most 95); a row holds at most
+	// maxBriefCols of them: a promise row is «N · В задачу | N · Не надо» (the number on every button, two columns: a third
+	// would not leave room for the numbers on a phone).
 	maxBriefButtons = 100
-	maxBriefCols    = 3
+	maxBriefCols    = 2
 	// maxBriefLabel is the contract's label limit.
 	maxBriefLabel = 44
 	// inlineMaxRunes: a short secondary stays on the primary's line in the sections that draw it inline.
@@ -229,7 +230,7 @@ func renderSection(s v3Section) string {
 		lines = append(lines, renderExpand(s.More, inline, true))
 	}
 	if s.Note != nil && len(s.Note.Items) > 0 {
-		lines = append(lines, renderExpand(s.Note, false, false))
+		lines = append(lines, renderExpand(s.Note, false, true)) // the note's lines carry their numbers: «N · это другое» names one
 	}
 	return strings.Join(lines, "\n")
 }
@@ -408,14 +409,15 @@ var promiseButtonRe = regexp.MustCompile(`^(\d+) · `)
 const otherLabelSuffix = "это другое"
 
 // planButtons is the keyboard of the message as it is drawn: every button of a row the owner can act on, nothing else.
-//   - A promise row «N · В задачу | Уже есть | ✖» stays only when promise N is among the visible items of 🤝; a row of the
-//     promises section with no number and no «это другое» label (the gateway skipped «N · В задачу») is dropped.
-//   - An «это другое» row belongs to a line of the `note` quote, in the gateway's order; it stays only for the note items that
-//     are still drawn.
+//   - A promise row «N · В задачу | N · Не надо» stays only when promise N is among the visible items of 🤝.
+//   - A note row «N · это другое» belongs to line N of the `note` quote and stays only while that line is drawn (the gateway's
+//     older, unnumbered «… — это другое» rows are matched by position, as before).
+//   - A row of the promises section with no number and no «это другое» has lost its promise and is dropped whole.
 //
 // Rows of other sections are kept as the gateway sent them.
 func planButtons(bs []digestButton, secs []v3Section) []digestButton {
 	visible := map[int]bool{}
+	noteNums := map[int]bool{}
 	noteLeft := 0
 	for _, s := range secs {
 		if s.Key != keyPromises {
@@ -426,25 +428,32 @@ func planButtons(bs []digestButton, secs []v3Section) []digestButton {
 		}
 		if s.Note != nil {
 			noteLeft = len(s.Note.Items)
+			for _, it := range s.Note.Items {
+				if it.N > 0 {
+					noteNums[it.N] = true
+				}
+			}
 		}
 	}
 	drop := map[int]bool{}
+	keep := map[int]bool{} // rows that have a numbered or an «это другое» button
 	others := 0
 	seenRow := map[int]bool{}
 	for _, b := range bs {
 		if b.Section != keyPromises {
 			continue
 		}
+		isOther := strings.HasSuffix(strings.TrimSpace(b.Label), otherLabelSuffix)
 		if m := promiseButtonRe.FindStringSubmatch(b.Label); m != nil {
-			if n, _ := strconv.Atoi(m[1]); !visible[n] {
+			keep[b.Row] = true
+			n, _ := strconv.Atoi(m[1])
+			if (isOther && !noteNums[n]) || (!isOther && !visible[n]) {
 				drop[b.Row] = true
 			}
 			continue
 		}
-		if seenRow[b.Row] || drop[b.Row] {
-			continue
-		}
-		if strings.HasSuffix(strings.TrimSpace(b.Label), otherLabelSuffix) {
+		if isOther && !seenRow[b.Row] && !drop[b.Row] { // an unnumbered row of an older gateway: by position
+			keep[b.Row] = true
 			seenRow[b.Row] = true
 			others++
 			if others > noteLeft {
@@ -452,23 +461,9 @@ func planButtons(bs []digestButton, secs []v3Section) []digestButton {
 			}
 		}
 	}
-	// A promises-section row with neither a number nor «это другое» has lost its «N · В задачу»: drop the whole row.
-	rowHasNumber := map[int]bool{}
-	rowIsOther := map[int]bool{}
-	for _, b := range bs {
-		if b.Section != keyPromises {
-			continue
-		}
-		if promiseButtonRe.MatchString(b.Label) {
-			rowHasNumber[b.Row] = true
-		}
-		if strings.HasSuffix(strings.TrimSpace(b.Label), otherLabelSuffix) {
-			rowIsOther[b.Row] = true
-		}
-	}
 	var out []digestButton
 	for _, b := range bs {
-		if b.Section == keyPromises && (drop[b.Row] || !rowHasNumber[b.Row] && !rowIsOther[b.Row]) {
+		if b.Section == keyPromises && (drop[b.Row] || !keep[b.Row]) {
 			continue
 		}
 		out = append(out, b)
@@ -566,13 +561,13 @@ func composeDigest(in digestInput) (string, string) {
 	}
 	build := func() string {
 		parts := []string{head}
+		if len(failed) > 0 { // right under the head, never next to the keyboard
+			parts = append(parts, "⚠️ не смог прочитать: "+esc(strings.Join(failed, ", ")))
+		}
 		for _, s := range secs {
 			if r := renderSection(s); r != "" {
 				parts = append(parts, r)
 			}
-		}
-		if len(failed) > 0 {
-			parts = append(parts, "⚠️ не смог прочитать: "+esc(strings.Join(failed, ", ")))
 		}
 		if label != "" {
 			parts = append(parts, "<i>"+esc(label)+"</i>")
@@ -615,7 +610,7 @@ func dedupe(ss []string) []string {
 	return out
 }
 
-// briefKeyboard turns the buttons into the v3 inline keyboard: buttons with the same row share a keyboard row (up to three).
+// briefKeyboard turns the buttons into the v3 inline keyboard: buttons with the same row share a keyboard row (up to two).
 func briefKeyboard(buttons []digestButton) string {
 	return buttonsKeyboardN(buttons, maxBriefButtons, maxBriefCols, maxBriefLabel)
 }

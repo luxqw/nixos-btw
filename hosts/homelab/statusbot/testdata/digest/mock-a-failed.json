@@ -1,0 +1,58 @@
+{
+  "comment": "MOCK A with one unreadable source (⚠️ sits right under the head, never next to the keyboard); the real 22.11 day of the approved mock A «План дня» (morning-brief-mocks-2026-11-21.html, column A): the gateway's v3 answer and statusbot's own VPN block.",
+  "now": "2026-11-22T10:00:00+01:00",
+  "scheduled": true,
+  "own": {
+    "vpn": {
+      "at": "06:48",
+      "items": [
+        {"primary": "Смени IP фронтов: Германия 4 (lapa), ВТОРАЯ · ЗАПАС"},
+        {"primary": "Проверь фронт 0013 ОСНОВНОЙ: сбой systemd и часов"},
+        {"primary": "Проверь 2 узла, лежат с 06:06 МСК"}
+      ]
+    }
+  },
+  "gateway": {
+    "version": 3,
+    "top": {"kind": "sp", "text": "страховка (висит с 17.11)"},
+    "sections": [
+      {"key": "sp_today", "emoji": "📌", "title": "Сегодня", "order": 10,
+       "items": [{"primary": "Страховка", "secondary": "просрочено с 17.11"}], "more": null, "note": null},
+      {"key": "study", "emoji": "🎓", "title": "Учёба", "order": 20,
+       "items": [
+         {"primary": "План сдачи предметов ещё не составлен",
+          "link": {"text": "План сдачи предметов ещё не составлен", "url": "https://app.t3.codes/threads/env-1/th-stream-a-study"}},
+         {"primary": "Чт 26.11 18:00 — 2-й коллоквиум, NoSQL Databases", "secondary": "ауд. E02, практика в Neo4j"}],
+       "more": null, "note": null},
+      {"key": "owner", "emoji": "🙋", "title": "Ждут тебя", "order": 40, "items": [
+        {"n": 1, "primary": "Ответь на 9 вопросов да/нет", "secondary": "Обзор настройки v2 · с 21.11",
+         "link": {"text": "Обзор настройки v2", "url": "https://app.t3.codes/threads/env-1/th-review-v2"}},
+        {"n": 2, "primary": "Войди в Teams/eStudent, напиши «вошёл»", "secondary": "Поток A: учёба · с 21.11",
+         "link": {"text": "Поток A: учёба", "url": "https://app.t3.codes/threads/env-1/th-stream-a"}},
+        {"n": 3, "primary": "Скажи «старт»: сейчас или после A/B", "secondary": "Учёт жизни · с 20.11",
+         "link": {"text": "Учёт жизни", "url": "https://app.t3.codes/threads/env-1/th-life"}},
+        {"n": 4, "primary": "Купи Midjourney + Seedance", "secondary": "AI-модель Mia", "warn": "срок был 18.11, ещё актуально?",
+         "link": {"text": "AI-модель Mia", "url": "https://app.t3.codes/threads/env-1/th-mia"}},
+        {"n": 5, "primary": "Купи ElevenLabs, создай 6 профилей", "secondary": "Short-form", "warn": "срок был 19.11, ещё актуально?",
+         "link": {"text": "Short-form", "url": "https://app.t3.codes/threads/env-1/th-shortform"}}
+       ], "more": null, "note": null},
+      {"key": "promises", "emoji": "🤝", "title": "Новые обещания", "order": 60, "items": [
+        {"n": 1, "primary": "Починить VPN Нику", "secondary": "Nik, 04.11"},
+        {"n": 2, "primary": "Отдать Val наличными за кино", "secondary": "17.11"},
+        {"n": 3, "primary": "Проверить проблему с флудом", "secondary": "Eg, 18.11"}
+       ], "more": {"label": "…ещё 1", "items": [{"n": 4, "primary": "Проверить фото/вопрос от Mr Bb", "secondary": "Jenkins, 20.11"}]},
+       "note": {"label": "уже в работе: 1", "items": [{"n": 5, "primary": "«Добавить локацию Россия в лапу» → тред «VPN: единый план»"}]}}
+    ],
+    "failed": ["дела"],
+    "buttons": [
+      {"label": "1 · В задачу", "action_id": "a00000000001", "row": 0, "section": "promises"},
+      {"label": "1 · Не надо", "action_id": "a00000000002", "row": 0, "section": "promises"},
+      {"label": "2 · В задачу", "action_id": "a00000000003", "row": 1, "section": "promises"},
+      {"label": "2 · Не надо", "action_id": "a00000000004", "row": 1, "section": "promises"},
+      {"label": "3 · В задачу", "action_id": "a00000000005", "row": 2, "section": "promises"},
+      {"label": "3 · Не надо", "action_id": "a00000000006", "row": 2, "section": "promises"},
+      {"label": "5 · это другое", "action_id": "a00000000007", "row": 3, "section": "promises"}
+    ],
+    "text": "(plain text for a plain reader)", "empty": false, "stale": false, "legion_data": "ok", "as_of": "2026-11-22T08:55:00Z"
+  }
+}
