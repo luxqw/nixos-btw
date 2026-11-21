@@ -16,26 +16,18 @@
         "callback_data": "a:b00000000003"
       },
       {
-        "text": "Уже есть",
+        "text": "1 · Не надо",
         "callback_data": "a:b00000000004"
-      },
-      {
-        "text": "✖",
-        "callback_data": "a:b00000000005"
       }
     ],
     [
       {
         "text": "5 · В задачу",
+        "callback_data": "a:b00000000005"
+      },
+      {
+        "text": "5 · Не надо",
         "callback_data": "a:b00000000006"
-      },
-      {
-        "text": "Уже есть",
-        "callback_data": "a:b00000000007"
-      },
-      {
-        "text": "✖",
-        "callback_data": "a:b00000000008"
       }
     ]
   ]
