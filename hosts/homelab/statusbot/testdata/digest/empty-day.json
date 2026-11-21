@@ -1,0 +1,7 @@
+{
+  "comment": "Nothing planned: the gateway has no section and no top, statusbot has nothing of its own. The message is still sent.",
+  "now": "2026-11-22T10:00:00+01:00",
+  "scheduled": true,
+  "own": {},
+  "gateway": {"version": 3, "top": null, "sections": [], "failed": [], "buttons": [], "text": "", "empty": true, "stale": false, "legion_data": "ok"}
+}
