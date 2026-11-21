@@ -69,6 +69,12 @@
   digestDir = "${vpnRoot}/.scratch/monitoring-automation-2026-11-20/digest";
   bare = "${home}/digest.git";
   lockFile = "/run/lock/vpn-digest.lock";
+  # The timer starts a run at 05:45 UTC (the time is the same all year, unlike Belgrade's). A run that has not left today's
+  # owner-items.json an hour later (collect up to 15 min, write up to 30, send up to 10) counts as missing for statusbot's morning
+  # brief: dueUtcMinutes is the minute of the UTC day from which it says so.
+  runUtcMinutes = 5 * 60 + 45;
+  dueUtcMinutes = runUtcMinutes + 60;
+  runUtcTime = "${lib.fixedWidthNumber 2 (runUtcMinutes / 60)}:${lib.fixedWidthNumber 2 (lib.mod runUtcMinutes 60)}:00";
 
   # sha256 of the ciphertext secrets/wg/servers.age that secrets/homelab/vpn-digest-wg.age was made from (the working-tree file at
   # the time, not HEAD's: servers.age had uncommitted owner changes then). Harmless: it is the hash of an encrypted file.
@@ -310,12 +316,13 @@
         "$D/bin/check-tg.sh" "$O/digest.tg.html"
 
         # owner-items.json feeds the owner's morning brief (statusbot reads it): the model wrote it, so check the shape here and
-        # drop a broken file (the brief then says it could not read VPN) instead of failing the digest that is already written.
+        # drop a broken file (the brief then says it could not read VPN) instead of failing the digest that is already written. The size
+        # (at most 64 KiB) and the lengths of text and why (at most 200 characters) are the same bounds statusbot reads with.
         if [ -e "$O/owner-items.json" ]; then
-          if [ -L "$O/owner-items.json" ] || [ ! -f "$O/owner-items.json" ] || ! jq -e '
+          if [ -L "$O/owner-items.json" ] || [ ! -f "$O/owner-items.json" ] || [ "$(stat -c %s "$O/owner-items.json")" -gt 65536 ] || ! jq -e '
             .version == 1 and (.items | type == "array" and length <= 12)
             and all(.items[]; (.text | type == "string" and length > 0 and length <= 200)
-              and ((.why // "") | type == "string") and ((.since // "") | type == "string"))
+              and ((.why // "") | type == "string" and length <= 200) and ((.since // "") | type == "string"))
           ' "$O/owner-items.json" >/dev/null 2>&1; then
             echo "warning: $O/owner-items.json is not a valid owner-items file: removed" >&2
             rm -rf "$O/owner-items.json"
@@ -668,6 +675,12 @@
   };
 in {
   options.services.vpn-digest = {
+    dueUtcMinutes = lib.mkOption {
+      type = lib.types.int;
+      readOnly = true;
+      default = dueUtcMinutes;
+      description = "Minute of the UTC day (the timer's run plus an hour) from which statusbot counts a missing owner-items.json as a failed source.";
+    };
     digestDir = lib.mkOption {
       type = lib.types.str;
       readOnly = true;
@@ -886,7 +899,7 @@ in {
     systemd.timers.vpn-digest = lib.mkIf cfg.timer.enable {
       wantedBy = ["timers.target"];
       timerConfig = {
-        OnCalendar = "*-*-* 05:45:00 UTC";
+        OnCalendar = "*-*-* ${runUtcTime} UTC";
         Persistent = true;
         Unit = "vpn-digest.service";
       };
