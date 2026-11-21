@@ -1,0 +1,54 @@
+{
+  "inline_keyboard": [
+    [
+      {
+        "text": "1 · В задачу",
+        "callback_data": "a:c00000000001"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:d00000000001"
+      }
+    ],
+    [
+      {
+        "text": "2 · В задачу",
+        "callback_data": "a:c00000000002"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:d00000000002"
+      }
+    ],
+    [
+      {
+        "text": "3 · В задачу",
+        "callback_data": "a:c00000000003"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:d00000000003"
+      }
+    ],
+    [
+      {
+        "text": "4 · В задачу",
+        "callback_data": "a:c00000000004"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:d00000000004"
+      }
+    ],
+    [
+      {
+        "text": "5 · В задачу",
+        "callback_data": "a:c00000000005"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:d00000000005"
+      }
+    ]
+  ]
+}

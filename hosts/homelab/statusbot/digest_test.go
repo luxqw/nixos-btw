@@ -434,7 +434,7 @@ func TestDigestWhenTheGatewayDoesNotAnswerKeepsOwnPartAndSaysSo(t *testing.T) {
 			set(e.gw)
 			send := sentDigest(t, e)
 			text := send.Form.Get("text")
-			if !strings.Contains(text, "⚠️ Шлюз не ответил") || !strings.Contains(text, "🏠 Хоумлаб") {
+			if !strings.Contains(text, "⚠️ не смог прочитать: шлюз") || !strings.Contains(text, "<b>Сводка на ") || strings.Contains(text, "Шлюз не ответил") {
 				t.Fatalf("unexpected digest:\n%s", text)
 			}
 			if send.Form.Get("reply_markup") != "" {

@@ -1,0 +1,51 @@
+{
+  "comment": "More than five items: the gateway's own «…ещё N» expandable quotes (with and without listed items), one approval waiting (it goes first inside 🙋 and pushes the fifth owner item into `more`), a question section keeps its option buttons, an http link and a link whose text is not in the line are drawn as plain text, and the promise buttons exist only for visible promises.",
+  "now": "2026-11-22T10:00:00+01:00",
+  "scheduled": true,
+  "own": {"approvals": 1},
+  "gateway": {
+    "version": 3,
+    "top": {"kind": "deadline", "text": "записаться на экзамен 28.11 <до 23:59>"},
+    "sections": [
+      {"key": "sp_today", "emoji": "📌", "title": "Сегодня", "order": 10, "items": [
+        {"primary": "Задача 1"}, {"primary": "Задача 2", "secondary": "просрочено с 19.11"}, {"primary": "Задача 3"}, {"primary": "Задача 4"}, {"primary": "Задача 5"}
+       ], "more": {"label": "…ещё 2", "items": [{"primary": "Задача 6"}, {"primary": "Задача 7 & <b>"}]}, "note": null},
+      {"key": "questions", "emoji": "❓", "title": "Вопросы к тебе: 9", "order": 30, "items": [
+        {"n": 1, "primary": "Включить ли кэш в wg-тоннеле?"}
+       ], "more": {"label": "…ещё 8", "items": []}, "note": null},
+      {"key": "owner", "emoji": "🙋", "title": "Ждут тебя", "order": 40, "items": [
+        {"n": 1, "primary": "Шаг 1", "secondary": "Поток 1 · с 21.11", "link": {"text": "Поток 1", "url": "http://app.t3.codes/threads/e/t1"}},
+        {"n": 2, "primary": "Шаг 2", "secondary": "Поток 2 · с 21.11", "link": {"text": "нет такого текста", "url": "https://app.t3.codes/threads/e/t2"}},
+        {"n": 3, "primary": "Шаг 3", "secondary": "Поток 3 · с 20.11", "link": {"text": "Поток 3", "url": "https://app.t3.codes/threads/e/t3?a=1&b=2"}},
+        {"n": 4, "primary": "Шаг 4", "secondary": "Поток 4 · с 20.11"},
+        {"n": 5, "primary": "Шаг 5", "secondary": "Поток 5 · с 19.11"}
+       ], "more": {"label": "…ещё 2", "items": [
+        {"n": 6, "primary": "Шаг 6", "secondary": "Поток 6 · с 18.11"}, {"n": 7, "primary": "Шаг 7", "secondary": "Поток 7 · с 18.11"}
+       ]}, "note": null},
+      {"key": "promises", "emoji": "🤝", "title": "Новые обещания", "order": 60, "items": [
+        {"n": 1, "primary": "Обещание 1", "secondary": "Nik, 04.11"},
+        {"n": 2, "primary": "Обещание 2", "secondary": "похоже на: «Задача 3» · 17.11"},
+        {"n": 3, "primary": "Обещание 3", "secondary": "18.11"},
+        {"n": 4, "primary": "Обещание 4", "secondary": "19.11"},
+        {"n": 5, "primary": "Обещание 5", "secondary": "20.11"}
+       ], "more": {"label": "…ещё 2", "items": [
+        {"n": 6, "primary": "Обещание 6", "secondary": "20.11"}, {"n": 7, "primary": "Обещание 7", "secondary": "21.11"}
+       ]}, "note": null}
+    ],
+    "failed": [],
+    "buttons": [
+      {"label": "Да", "action_id": "b00000000001", "row": 0, "section": "questions"},
+      {"label": "Нет", "action_id": "b00000000002", "row": 0, "section": "questions"},
+      {"label": "1 · В задачу", "action_id": "b00000000003", "row": 1, "section": "promises"},
+      {"label": "Уже есть", "action_id": "b00000000004", "row": 1, "section": "promises"},
+      {"label": "✖", "action_id": "b00000000005", "row": 1, "section": "promises"},
+      {"label": "5 · В задачу", "action_id": "b00000000006", "row": 2, "section": "promises"},
+      {"label": "Уже есть", "action_id": "b00000000007", "row": 2, "section": "promises"},
+      {"label": "✖", "action_id": "b00000000008", "row": 2, "section": "promises"},
+      {"label": "6 · В задачу", "action_id": "b00000000009", "row": 3, "section": "promises"},
+      {"label": "Уже есть", "action_id": "b0000000000a", "row": 3, "section": "promises"},
+      {"label": "✖", "action_id": "b0000000000b", "row": 3, "section": "promises"}
+    ],
+    "text": "", "empty": false, "stale": false, "legion_data": "ok"
+  }
+}

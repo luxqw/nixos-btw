@@ -1,0 +1,42 @@
+{
+  "inline_keyboard": [
+    [
+      {
+        "text": "Да",
+        "callback_data": "a:b00000000001"
+      },
+      {
+        "text": "Нет",
+        "callback_data": "a:b00000000002"
+      }
+    ],
+    [
+      {
+        "text": "1 · В задачу",
+        "callback_data": "a:b00000000003"
+      },
+      {
+        "text": "Уже есть",
+        "callback_data": "a:b00000000004"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:b00000000005"
+      }
+    ],
+    [
+      {
+        "text": "5 · В задачу",
+        "callback_data": "a:b00000000006"
+      },
+      {
+        "text": "Уже есть",
+        "callback_data": "a:b00000000007"
+      },
+      {
+        "text": "✖",
+        "callback_data": "a:b00000000008"
+      }
+    ]
+  ]
+}

@@ -12,7 +12,7 @@ import (
 // is fitted by composeDigest, so for it this is a no-op); a longer one is cut at a line boundary (a single longer line, at a
 // character boundary that is not inside a tag or an entity), the tags left open are closed, and «…» says it was cut.
 func fitTelegram(text string) string {
-	if utf16Len(text) <= maxMessageChars {
+	if visibleLen(text) <= maxMessageChars { // Telegram counts the text after the tags and entities are parsed
 		return text
 	}
 	const mark = "\n…"

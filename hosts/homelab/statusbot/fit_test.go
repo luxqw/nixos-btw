@@ -134,7 +134,7 @@ func TestTheLimitIsCountedInUTF16UnitsNotRunesOrBytes(t *testing.T) {
 	}
 	// and the composed digest: lines of emoji are trimmed by units, so a rune count would leave it far too long
 	blocks := []msgBlock{{header: "🎓 Учёба", lines: []string{strings.Repeat("🎓", 700), strings.Repeat("🎓", 700), strings.Repeat("🎓", 700), strings.Repeat("🎓", 700)}}}
-	out := composeDigest("head", blocks, []string{"✅ Без новостей: x"})
+	out := composeDigestV2("head", blocks, []string{"✅ Без новостей: x"})
 	if utf16Len(out) > maxMessageChars {
 		t.Fatalf("composeDigest left %d units", utf16Len(out))
 	}
@@ -233,7 +233,7 @@ func TestAMergedCategoryKeepsItsFixedLinesAndTrimsTheRest(t *testing.T) {
 	}
 	blocks := gatewayBlocks([]gatewayBlock{{Key: "owner", Header: "🙋 Ждут твоего действия: 9", Lines: append(append([]string{}, fixed...), rest...),
 		More: 2, Essential: false, Fixed: 2, Tail: []string{"🤖 У агентов: 3"}}})
-	text := composeDigest("head", blocks, []string{"✅ Без новостей: x"})
+	text := composeDigestV2("head", blocks, []string{"✅ Без новостей: x"})
 	if utf16Len(text) > maxMessageChars {
 		t.Fatalf("%d units", utf16Len(text))
 	}
@@ -247,7 +247,7 @@ func TestAMergedCategoryKeepsItsFixedLinesAndTrimsTheRest(t *testing.T) {
 	}
 	// an older gateway sends no `fixed` and essential=true for lines it never wants trimmed: still honoured
 	old := gatewayBlocks([]gatewayBlock{{Header: "🎓 Найдены дедлайны: 2", Lines: []string{strings.Repeat("щ", 3000), strings.Repeat("ж", 3000)}, Essential: true}})
-	if got := composeDigest("head", old, nil); strings.Count(got, "щ") != 3000 || strings.Count(got, "ж") != 3000 {
+	if got := composeDigestV2("head", old, nil); strings.Count(got, "щ") != 3000 || strings.Count(got, "ж") != 3000 {
 		t.Error("essential lines must never be trimmed")
 	}
 }

@@ -56,6 +56,9 @@ type Config struct {
 	MaxAgeHours  float64         `json:"maxAgeHours"`
 	// Approvals turns on the approval notices (approvals.go); an empty botUrl keeps them off.
 	Approvals ApprovalsConfig `json:"approvals"`
+	// VPNDigestDir is the working copy of the VPN digest repo: the morning brief reads <dir>/<date>/owner-items.json (vpn.go).
+	// Empty leaves the 🛰 block out (and does not count VPN as a failed source).
+	VPNDigestDir string `json:"vpnDigestDir"`
 }
 
 type Bot struct {

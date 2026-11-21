@@ -1,0 +1,7 @@
+{
+  "comment": "The same empty day asked with /digest at 15:30: «Сводка на HH:MM» instead of the date.",
+  "now": "2026-11-22T15:30:00+01:00",
+  "scheduled": false,
+  "own": {},
+  "gateway": {"version": 3, "top": null, "sections": [], "failed": [], "buttons": [], "text": "", "empty": true, "stale": false, "legion_data": "ok"}
+}

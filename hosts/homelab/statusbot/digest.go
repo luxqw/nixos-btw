@@ -1,5 +1,11 @@
 package main
 
+// MORNING BRIEF v3 (spec morning-brief-v3, layout A «План дня»): a gateway that answers with `"version": 3` is drawn by
+// composeDigest (digest_v3.go: head with «главное», sections of items, expandable quotes, one «не смог прочитать» line, 🛰 VPN
+// from vpn.go, a keyboard of at most three buttons per row, the 4096 limit counted on visible text). The v2 description below
+// is what a v2 or older gateway answer is still drawn as (digestMessageV2), so the deploy order of the gateway and statusbot
+// does not matter; drop it with the next cleanup once the dispatcher bump has landed.
+//
 // The digest with buttons (dispatcher T2.4a, v2). Once a day (statusbot-digest.timer, 10:00) and on /digest,
 // statusbot sends ONE message in a fixed category order, each category with an emoji: the dispatcher gateway's
 // 📋 SP · 🎓 учёба · 🙋 ждут твоего действия · 💬 Telegram без ответа · 🤝 обещания (built by the gateway from its
@@ -93,6 +99,7 @@ type digestButton struct {
 	Label    string `json:"label"`
 	ActionID string `json:"action_id"`
 	Row      int    `json:"row"`
+	Section  string `json:"section"` // v3: the section the button belongs to ("" from a v2 gateway)
 }
 
 // gatewayBlock is one drawn category of the gateway's part (digest.py `Block`): the header with its emoji, the detail
@@ -118,6 +125,13 @@ type gatewayDigest struct {
 	Stale      bool           `json:"stale"`
 	LegionData string         `json:"legion_data"` // ok | stale | missing ("" from an older gateway)
 	AsOfLabel  string         `json:"as_of_label"`
+	// v3 (digest_v3.go): `version` 3, the head candidate, the sources the gateway could not read, and `sections` as objects
+	// (in v2 `sections` is a list of strings, so it is decoded by hand into V3 for a v3 answer only).
+	Version     int             `json:"version"`
+	Top         *v3Top          `json:"top"`
+	Failed      []string        `json:"failed"`
+	SectionsRaw json.RawMessage `json:"sections"`
+	V3          []v3Section     `json:"-"`
 }
 
 // fetchDigest reads /bot/digest, leaving maxChars characters for the gateway's part. The gateway part is optional for
@@ -133,9 +147,21 @@ func (a *approver) fetchDigest(maxChars int) (*gatewayDigest, error) {
 	if code != http.StatusOK {
 		return nil, fmt.Errorf("/bot/digest: HTTP %d", code)
 	}
+	return parseDigest(raw)
+}
+
+// parseDigest decodes a /bot/digest answer (v3 sections included).
+func parseDigest(raw []byte) (*gatewayDigest, error) {
 	var d gatewayDigest
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, fmt.Errorf("/bot/digest: %w", err)
+	}
+	if d.Version >= 3 {
+		secs, err := decodeV3Sections(d.SectionsRaw)
+		if err != nil {
+			return nil, err
+		}
+		d.V3 = secs
 	}
 	return &d, nil
 }
@@ -146,14 +172,19 @@ func digestKeyboard(buttons []digestButton) string { return buttonsKeyboard(butt
 
 // buttonsKeyboard is digestKeyboard with the row cap as a parameter (a batch of questions has more rows than the digest).
 func buttonsKeyboard(buttons []digestButton, maxRows int) string {
+	return buttonsKeyboardN(buttons, maxRows, maxDigestCols, maxButtonLabel)
+}
+
+// buttonsKeyboardN is buttonsKeyboard with the row, column and label limits as parameters (the v3 brief has three buttons in a row).
+func buttonsKeyboardN(buttons []digestButton, maxRows, maxCols, maxLabel int) string {
 	var rows [][]button
 	var lastRow = -1
 	for _, b := range buttons {
 		if !actionIDRe.MatchString(b.ActionID) || strings.TrimSpace(b.Label) == "" {
 			continue
 		}
-		btn := button{Text: cutRunes(strings.TrimSpace(b.Label), maxButtonLabel), CallbackData: actionPrefix + b.ActionID}
-		if n := len(rows); n > 0 && b.Row == lastRow && len(rows[n-1]) < maxDigestCols {
+		btn := button{Text: cutRunes(strings.TrimSpace(b.Label), maxLabel), CallbackData: actionPrefix + b.ActionID}
+		if n := len(rows); n > 0 && b.Row == lastRow && len(rows[n-1]) < maxCols {
 			rows[n-1] = append(rows[n-1], btn)
 		} else if n < maxRows {
 			rows = append(rows, []button{btn})
@@ -184,7 +215,12 @@ func ownLine(raw string) string { return html.EscapeString(cutRunes(raw, maxOwnL
 // homelabLines is statusbot's own part of the digest: one line when homelab and the backups are fine, otherwise
 // one or two lines saying what is wrong. The long forms stay in /status and /backups.
 func (b *Bot) homelabLines() []string {
-	var wrong []string
+	wrong, stale := b.homelabProblems()
+	return composeOwnLines(wrong, stale)
+}
+
+// homelabProblems is what is wrong with homelab and with the backups, as raw text; both empty when all is fine.
+func (b *Bot) homelabProblems() (wrong, stale []string) {
 	if u := failedUnits(); len(u) > 0 {
 		wrong = append(wrong, "сбой юнитов: "+strings.Join(u, ", "))
 	}
@@ -207,7 +243,6 @@ func (b *Bot) homelabLines() []string {
 	} else if len(failing) > 0 {
 		wrong = append(wrong, "SMART: "+strings.Join(failing, ", "))
 	}
-	var stale []string
 	for _, c := range b.backupClasses() {
 		if c.ok {
 			continue
@@ -218,7 +253,7 @@ func (b *Bot) homelabLines() []string {
 		}
 		stale = append(stale, c.name+": "+why)
 	}
-	return composeOwnLines(wrong, stale)
+	return wrong, stale
 }
 
 // composeOwnLines is the wording: both fine is one line, otherwise a line per part that has a problem.
@@ -240,21 +275,35 @@ func composeOwnLines(homelabWrong, backupsWrong []string) []string {
 	return out
 }
 
-// approvalsState is the digest's approvals line («🔐 ждут решения: 2», "" when nothing waits and the capture queue is
-// fine) and whether the answer is known: "" with false means the gateway could not be asked and nothing is remembered.
-func (a *approver) approvalsState() (string, bool) {
-	var parts []string
+// approvalsParts is what waits on the owner in the approvals: how many notices are pending, whether the capture queue is in
+// trouble, and whether the answer is known (false: the gateway could not be asked and nothing is remembered).
+func (a *approver) approvalsParts() (pending int, queueWarn, known bool) {
 	first, err := a.pendingFirstSeen()
-	if len(first) > 0 {
-		parts = append(parts, "ждут решения: "+strconv.Itoa(len(first)))
+	pending = len(first)
+	queueWarn = strings.Contains(a.queueSummary(), "⚠️")
+	return pending, queueWarn, pending > 0 || queueWarn || err == nil
+}
+
+// approvalsLine is the v2 digest's approvals line («🔐 ждут решения: 2»), "" when nothing waits.
+func approvalsLine(pending int, queueWarn bool) string {
+	var parts []string
+	if pending > 0 {
+		parts = append(parts, "ждут решения: "+strconv.Itoa(pending))
 	}
-	if strings.Contains(a.queueSummary(), "⚠️") {
+	if queueWarn {
 		parts = append(parts, "⚠️ очередь заметок")
 	}
 	if len(parts) == 0 {
-		return "", err == nil
+		return ""
 	}
-	return ownLine("🔐 " + strings.Join(parts, " · ")), true
+	return ownLine("🔐 " + strings.Join(parts, " · "))
+}
+
+// approvalsState is the digest's approvals line («🔐 ждут решения: 2», "" when nothing waits and the capture queue is
+// fine) and whether the answer is known: "" with false means the gateway could not be asked and nothing is remembered.
+func (a *approver) approvalsState() (string, bool) {
+	pending, queueWarn, known := a.approvalsParts()
+	return approvalsLine(pending, queueWarn), known
 }
 
 // approvalsShort is the digest's approvals line, "" when nothing waits (or nothing is known). The long form
@@ -365,10 +414,10 @@ func coverageLines(quiet, nodata []string) []string {
 	return out
 }
 
-// composeDigest joins the head, the categories and the closing lines, and trims it to Telegram's limit: the last
-// category that still has a detail line loses its last one first (counted in «…и ещё N»). Headers, essential lines,
-// tails and the closing lines are never dropped.
-func composeDigest(head string, blocks []msgBlock, closing []string) string {
+// composeDigestV2 (a v2 gateway answer; v3 is composeDigest in digest_v3.go) joins the head, the categories and the closing
+// lines, and trims it to Telegram's limit: the last category that still has a detail line loses its last one first (counted
+// in «…и ещё N»). Headers, essential lines, tails and the closing lines are never dropped.
+func composeDigestV2(head string, blocks []msgBlock, closing []string) string {
 	join := func() string {
 		lines := []string{head}
 		for _, b := range blocks {
@@ -401,7 +450,9 @@ const vpnFleetNodata = "VPN"
 // keyboard JSON ("" when there is no button).
 func (b *Bot) digestMessage() (string, string) { return b.digestMessageAt(b.clockNow(), false) }
 
-// digestMessageAt builds the digest as of `now`; `scheduled` is the morning send (the greeting) as against a manual one.
+// digestMessageAt builds the digest as of `now`; `scheduled` is the morning send (the date in the head) as against a manual one.
+// A v3 gateway answer is drawn by composeDigest (digest_v3.go); a v2 or older one by digestMessageV2, until the dispatcher bump
+// lands (the deploy order of the gateway and statusbot does not matter).
 func (b *Bot) digestMessageAt(now time.Time, scheduled bool) (string, string) {
 	var a *approver
 	if b.cfg.Approvals.BotURL != "" {
@@ -411,44 +462,74 @@ func (b *Bot) digestMessageAt(now time.Time, scheduled bool) (string, string) {
 			a = nil
 		}
 	}
+	wrong, stale := b.homelabProblems()
+	in := digestInput{Now: now, Scheduled: scheduled, Homelab: ownProblemLines(wrong, stale)}
+	vpn, vpnFailed := b.vpnOwnerItems(now)
+	in.VPN, in.VPNFailed = vpn, vpnFailed
+	if a == nil {
+		return composeDigest(in)
+	}
+	pending, queueWarn, known := a.approvalsParts()
+	in.Approvals, in.QueueWarn, in.ApprovalsUnknown = pending, queueWarn, !known
+	own := composeOwnLines(wrong, stale)
+	approvals := approvalsLine(pending, queueWarn)
+	room := maxMessageChars - utf16Len(digestHead(now, scheduled)) - utf16Len(strings.Join(own, "\n")) - utf16Len(approvals) - closingReserve
+	d, err := a.fetchDigest(room)
+	switch {
+	case err != nil:
+		log.Printf("digest: gateway: %v", err)
+		in.GWDown = true
+	case d.Version >= 3:
+		in.GW = d
+	default:
+		return digestMessageV2(now, scheduled, d, approvals, known, own)
+	}
+	return composeDigest(in)
+}
+
+// ownProblemLines is the 🏠 section of the v3 brief: only what is wrong, one line per part ("" lines are not drawn).
+func ownProblemLines(wrong, stale []string) []string {
+	var out []string
+	if len(wrong) > 0 {
+		out = append(out, strings.Join(wrong, "; "))
+	}
+	if len(stale) > 0 {
+		out = append(out, "Бэкапы: "+strings.Join(stale, "; "))
+	}
+	return out
+}
+
+// digestMessageV2 draws a v2 (or older) gateway answer as before: the greeting head, the categories, the own lines, and the
+// closing lines for the quiet and the unreadable sources.
+func digestMessageV2(now time.Time, scheduled bool, d *gatewayDigest, approvals string, known bool, own []string) (string, string) {
 	head := digestHead(now, scheduled)
-	own := b.homelabLines()
 	var (
 		blocks, tailBlocks []msgBlock
 		quiet, nodata      []string
 		markup, label      string
 	)
-	if a != nil {
-		approvals, known := a.approvalsState()
-		if approvals != "" {
-			tailBlocks = append(tailBlocks, msgBlock{header: approvals, essential: true})
-		}
-		room := maxMessageChars - utf16Len(head) - utf16Len(strings.Join(own, "\n")) - utf16Len(approvals) - closingReserve
-		d, err := a.fetchDigest(room)
-		switch {
-		case err != nil:
-			log.Printf("digest: gateway: %v", err)
-			blocks = append(blocks, msgBlock{lines: []string{"⚠️ Шлюз не ответил"}, essential: true})
-		case d.Blocks == nil: // an older gateway: its text (at most 15 lines) as it is
-			text := []string{emptyDigestLine(d)}
-			if !d.Empty && strings.TrimSpace(d.Text) != "" {
-				text = strings.Split(strings.TrimSpace(d.Text), "\n")
-				markup = digestKeyboard(d.Buttons)
-			}
-			blocks = append(blocks, msgBlock{lines: escapeAll(text), essential: true})
-		default:
-			blocks = gatewayBlocks(d.Blocks)
-			quiet, nodata = d.Quiet, d.Nodata
+	if approvals != "" {
+		tailBlocks = append(tailBlocks, msgBlock{header: approvals, essential: true})
+	}
+	if d.Blocks == nil { // an older gateway: its text (at most 15 lines) as it is
+		text := []string{emptyDigestLine(d)}
+		if !d.Empty && strings.TrimSpace(d.Text) != "" {
+			text = strings.Split(strings.TrimSpace(d.Text), "\n")
 			markup = digestKeyboard(d.Buttons)
-			if d.Stale {
-				label = d.AsOfLabel
-			}
 		}
-		if approvals == "" && known {
-			quiet = append(quiet, "решения")
-		} else if approvals == "" {
-			nodata = append(nodata, "решения")
+		blocks = append(blocks, msgBlock{lines: escapeAll(text), essential: true})
+	} else {
+		blocks = gatewayBlocks(d.Blocks)
+		quiet, nodata = d.Quiet, d.Nodata
+		markup = digestKeyboard(d.Buttons)
+		if d.Stale {
+			label = d.AsOfLabel
 		}
+	}
+	if approvals == "" && known {
+		quiet = append(quiet, "решения")
+	} else if approvals == "" {
+		nodata = append(nodata, "решения")
 	}
 	nodata = append(nodata, vpnFleetNodata)
 	blocks = append(blocks, tailBlocks...)
@@ -459,7 +540,7 @@ func (b *Bot) digestMessageAt(now time.Time, scheduled bool) (string, string) {
 	if label != "" {
 		closing = append(closing, html.EscapeString(label))
 	}
-	return composeDigest(head, blocks, closing), markup
+	return composeDigestV2(head, blocks, closing), markup
 }
 
 // sendScheduledDigest is `statusbot digest` (the 10:00 timer): the morning digest, only inside the morning window. A
