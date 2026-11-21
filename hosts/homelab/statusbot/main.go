@@ -59,6 +59,8 @@ type Config struct {
 	// VPNDigestDir is the working copy of the VPN digest repo: the morning brief reads <dir>/<date>/owner-items.json (vpn.go).
 	// Empty leaves the 🛰 block out (and does not count VPN as a failed source).
 	VPNDigestDir string `json:"vpnDigestDir"`
+	// VPNDueUTCMinutes is the minute of the UTC day from which a missing owner-items.json is a failed source (0: 06:45 UTC).
+	VPNDueUTCMinutes int `json:"vpnDueUtcMinutes"`
 }
 
 type Bot struct {

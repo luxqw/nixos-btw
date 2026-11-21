@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -608,26 +609,43 @@ func TestVPNOwnerItemsAreReadFromTodaysFile(t *testing.T) {
 	}
 }
 
-func TestVPNMissingFileIsSilentBefore0730AndAFailedSourceAfter(t *testing.T) {
+// The deadline is in UTC (the timer runs at 05:45 UTC), so daylight saving in Belgrade does not move it.
+func TestVPNMissingFileIsSilentBeforeTheUTCDeadlineAndAFailedSourceAfter(t *testing.T) {
 	b, dir := vpnEnv(t)
 	for _, c := range []struct {
 		h, m   int
 		failed bool
-	}{{0, 10, false}, {6, 45, false}, {7, 29, false}, {7, 30, true}, {10, 0, true}, {23, 59, true}} {
-		blk, failed := b.vpnOwnerItems(belgrade(c.h, c.m))
+	}{{0, 10, false}, {5, 45, false}, {6, 44, false}, {6, 45, true}, {10, 0, true}, {23, 59, true}} {
+		at := time.Date(2026, 11, 22, c.h, c.m, 0, 0, time.UTC)
+		blk, failed := b.vpnOwnerItems(at)
 		if blk != nil || failed != c.failed {
-			t.Errorf("%02d:%02d no day directory: block=%v failed=%v, want failed=%v", c.h, c.m, blk, failed, c.failed)
+			t.Errorf("%02d:%02d UTC no day directory: block=%v failed=%v, want failed=%v", c.h, c.m, blk, failed, c.failed)
 		}
 	}
+	// summer: the 05:45 UTC run is 07:45 in Belgrade, so 07:30 and 08:00 Belgrade (05:30 and 06:00 UTC) are before the deadline
+	for _, loc := range []time.Time{time.Date(2026, 7, 22, 7, 30, 0, 0, digestLocation()), time.Date(2026, 7, 22, 8, 0, 0, 0, digestLocation())} {
+		if blk, failed := b.vpnOwnerItems(loc); blk != nil || failed {
+			t.Errorf("%v: a run that has not started yet is not a failure (block=%v failed=%v)", loc, blk, failed)
+		}
+	}
+	// a configured deadline overrides the default
+	b.cfg.VPNDueUTCMinutes = 8 * 60
+	if _, failed := b.vpnOwnerItems(time.Date(2026, 11, 22, 7, 59, 0, 0, time.UTC)); failed {
+		t.Error("the configured deadline is 08:00 UTC")
+	}
+	if _, failed := b.vpnOwnerItems(time.Date(2026, 11, 22, 8, 0, 0, 0, time.UTC)); !failed {
+		t.Error("the configured deadline is 08:00 UTC")
+	}
+	b.cfg.VPNDueUTCMinutes = 0
 	// the day directory exists (the run started) but the writer has not written the file yet
 	if err := os.MkdirAll(filepath.Join(dir, "2026-11-22"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, failed := b.vpnOwnerItems(belgrade(7, 0)); failed {
-		t.Error("before 07:30 a missing file is not a failure")
+	if _, failed := b.vpnOwnerItems(belgrade(7, 0)); failed { // 06:00 UTC
+		t.Error("before the deadline a missing file is not a failure")
 	}
 	if _, failed := b.vpnOwnerItems(belgrade(8, 0)); !failed {
-		t.Error("after 07:30 a missing file is a failed source")
+		t.Error("after the deadline a missing file is a failed source")
 	}
 	// yesterday's file is not today's
 	writeVPN(t, dir, "2026-11-21", `{"version":1,"items":[{"text":"вчера"}]}`)
@@ -715,5 +733,177 @@ func TestDigestEndToEndWithTheVPNSource(t *testing.T) {
 	text, _ = e.bot.digestMessageAt(now, true)
 	if !strings.Contains(text, "🛰 <b>VPN: ждёт решения</b> (дайджест ") || !strings.Contains(text, "\n• Проверь 2 узла") || strings.Contains(text, "не смог прочитать") {
 		t.Fatalf("with the file:\n%s", text)
+	}
+}
+
+// ── review 2: trim scope, keyboard plan, homelab, FIFO ────────────────────
+
+func btn(label string, id int, row int, section string) digestButton {
+	return digestButton{Label: label, ActionID: fmt.Sprintf("e%011x", id), Row: row, Section: section}
+}
+
+// promiseRows is the gateway's buttons for promises 1..n (three per row, from row `row0`) and `others` «это другое» rows after them.
+func promiseRows(n, others, row0 int) []digestButton {
+	var bs []digestButton
+	id := row0 * 10
+	for i := 1; i <= n; i++ {
+		bs = append(bs, btn(fmt.Sprintf("%d · В задачу", i), id+1, row0+i-1, keyPromises), btn("Уже есть", id+2, row0+i-1, keyPromises), btn("✖", id+3, row0+i-1, keyPromises))
+		id += 10
+	}
+	for i := 0; i < others; i++ {
+		bs = append(bs, btn(fmt.Sprintf("«Обещание %d» — это другое", i+1), id+1, row0+n+i, keyPromises))
+		id += 10
+	}
+	return bs
+}
+
+func promiseSection(visible, hidden, note int, width int) v3Section {
+	text := func(i int) string { return fmt.Sprintf("Обещание %d %s", i, strings.Repeat("я", width)) }
+	s := v3Section{Key: keyPromises, Emoji: "🤝", Title: "Новые обещания", Order: 60}
+	for i := 1; i <= visible; i++ {
+		s.Items = append(s.Items, v3Item{N: i, Primary: text(i)})
+	}
+	if hidden > 0 {
+		s.More = &v3Expand{Label: fmt.Sprintf("…ещё %d", hidden)}
+		for i := 1; i <= hidden; i++ {
+			s.More.Items = append(s.More.Items, v3Item{N: visible + i, Primary: text(visible + i)})
+		}
+	}
+	if note > 0 {
+		s.Note = &v3Expand{Label: fmt.Sprintf("уже в работе: %d", note)}
+		for i := 1; i <= note; i++ {
+			s.Note.Items = append(s.Note.Items, v3Item{Primary: fmt.Sprintf("«Обещание %d» → тред", i)})
+		}
+	}
+	return s
+}
+
+// Review 2 #1: a collapsed backlog of promises (no buttons) is trimmed like any other `more` before 🙋, 🛰 and 📌 lose a line.
+func TestACollapsedPromiseBacklogIsTrimmedBeforeTheSectionsAboveIt(t *testing.T) {
+	owner := v3Section{Key: keyOwner, Emoji: "🙋", Title: "Ждут тебя", Order: 40}
+	for i := 1; i <= 5; i++ {
+		owner.Items = append(owner.Items, v3Item{N: i, Primary: fmt.Sprintf("owner-%d шаг", i), Secondary: "Поток · с 21.11"})
+	}
+	gw := &gatewayDigest{Version: 3, V3: []v3Section{owner, promiseSection(5, 45, 0, 60)}, Buttons: promiseRows(5, 0, 0)}
+	in := digestInput{Now: belgrade(10, 0), Scheduled: true, GW: gw, VPN: &vpnBlock{At: "06:48", Items: []v3Item{{Primary: "vpn-1 проверь узел"}}}}
+	text, markup := composeDigest(in)
+	if visibleLen(text) > maxMessageChars {
+		t.Fatalf("%d units", visibleLen(text))
+	}
+	if n := strings.Count(text, "owner-"); n != 5 || !strings.Contains(text, "vpn-1 проверь узел") {
+		t.Errorf("🙋 (%d of 5 items) or 🛰 lost lines while 40 promises without buttons were still there:\n%s", n, text)
+	}
+	if n := strings.Count(text, "Обещание "); n < 5 || n >= 50 {
+		t.Errorf("%d promise lines: the five visible ones stay, the collapsed ones give way", n)
+	}
+	for i := 1; i <= 5; i++ {
+		if !strings.Contains(text, fmt.Sprintf("\n%d. Обещание %d ", i, i)) {
+			t.Errorf("visible promise %d is gone", i)
+		}
+	}
+	if len(markupRows(t, markup)) != 5 {
+		t.Errorf("the five visible promises keep their rows: %s", markup)
+	}
+}
+
+// Review 2 #2: the keyboard is planned against Telegram's 100 buttons, not an arbitrary 20 rows.
+func TestEveryRowOfAnAveragePlanReachesTheKeyboard(t *testing.T) {
+	var bs []digestButton
+	row := 0
+	for i := 0; i < 5; i++ { // question options
+		bs = append(bs, btn("Да", row*10+1, row, "questions"), btn("Нет", row*10+2, row, "questions"))
+		row++
+	}
+	for i := 0; i < 6; i++ { // study proposals
+		bs = append(bs, btn("Создать", row*10+1, row, "study"), btn("Отклонить", row*10+2, row, "study"))
+		row++
+	}
+	bs = append(bs, promiseRows(5, 8, row)...)
+	gw := &gatewayDigest{Version: 3, V3: []v3Section{promiseSection(5, 0, 8, 10)}, Buttons: bs}
+	_, markup := composeDigest(digestInput{Now: belgrade(10, 0), Scheduled: true, GW: gw})
+	if rows := markupRows(t, markup); len(rows) != 5+6+5+8 {
+		t.Fatalf("%d rows reached the keyboard, want 24", len(rows))
+	}
+}
+
+// When the buttons are over Telegram's limit, promises become invisible (text lines and buttons together); no row is dropped alone.
+func TestWhenTheButtonsDoNotFitFewerPromisesAreVisible(t *testing.T) {
+	var bs []digestButton
+	for i := 0; i < 40; i++ { // 80 question buttons
+		bs = append(bs, btn("Да", i*10+1, i, "questions"), btn("Нет", i*10+2, i, "questions"))
+	}
+	bs = append(bs, promiseRows(5, 8, 40)...) // 15 + 8 buttons: 103 in all
+	q := v3Section{Key: "questions", Emoji: "❓", Title: "Вопросы к тебе: 40", Order: 30, Items: []v3Item{{N: 1, Primary: "Вопрос"}}}
+	gw := &gatewayDigest{Version: 3, V3: []v3Section{q, promiseSection(5, 0, 8, 10)}, Buttons: bs}
+	text, markup := composeDigest(digestInput{Now: belgrade(10, 0), Scheduled: true, GW: gw})
+	rows := markupRows(t, markup)
+	total := 0
+	for _, r := range rows {
+		total += len(r)
+	}
+	if total > maxBriefButtons || len(rows) != 40+4+8 {
+		t.Fatalf("%d buttons in %d rows, want at most 100 in 52 (promise 5 demoted, every other row kept)", total, len(rows))
+	}
+	if strings.Contains(markup, "5 · В задачу") || !strings.Contains(markup, "4 · В задачу") {
+		t.Error("the last visible promise is the one that gives way")
+	}
+	// its text line is in the collapsed quote now, not among the visible items
+	if !strings.Contains(text, "\n4. Обещание 4 ") || !strings.Contains(text, "<blockquote expandable>…ещё 1\n5. Обещание 5 ") {
+		t.Errorf("promise 5 must move to `more` with its text line:\n%s", text)
+	}
+}
+
+func TestPlanButtonsFollowsTheVisiblePromisesAndTheNoteLines(t *testing.T) {
+	bs := promiseRows(3, 3, 0)
+	bs = append(bs, btn("Уже есть", 900, 20, keyPromises), btn("✖", 901, 20, keyPromises)) // a row that lost its «N · В задачу»
+	sec := promiseSection(2, 1, 2, 5)                                                      // promises 1,2 visible, 3 collapsed, two note lines
+	got := planButtons(bs, []v3Section{sec})
+	var labels []string
+	for _, b := range got {
+		labels = append(labels, b.Label)
+	}
+	want := "1 · В задачу|Уже есть|✖|2 · В задачу|Уже есть|✖|«Обещание 1» — это другое|«Обещание 2» — это другое"
+	if strings.Join(labels, "|") != want {
+		t.Fatalf("%s\nwant %s", strings.Join(labels, "|"), want)
+	}
+}
+
+// Review 2 #5: the 🏠 alarm is the last of the sections without buttons to give way.
+func TestHomelabAlarmsAreTrimmedAfterTheOtherSectionsWithoutButtons(t *testing.T) {
+	in, _ := busyBrief(70)
+	in.Homelab = []string{"сбой юнитов: a, b", "Бэкапы: Фото: r1: 3d"}
+	text, _ := composeDigest(in)
+	if visibleLen(text) > maxMessageChars {
+		t.Fatalf("%d units", visibleLen(text))
+	}
+	if !strings.Contains(text, "• сбой юнитов: a, b") || !strings.Contains(text, "• Бэкапы: Фото: r1: 3d") {
+		t.Errorf("the 🏠 lines were trimmed while other sections still had items:\n%s", text)
+	}
+	if strings.Contains(text, "sp_today-1 ") && strings.Count(text, "vpn-") > 0 {
+		t.Errorf("🛰 items must be gone before 🏠 loses a line:\n%s", text)
+	}
+}
+
+// Review 2 #4: a FIFO where the file belongs must not hang the read, and the opened descriptor is checked again.
+func TestVPNFifoIsRefusedWithoutBlocking(t *testing.T) {
+	b, dir := vpnEnv(t)
+	if err := os.MkdirAll(filepath.Join(dir, "2026-11-22"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, "2026-11-22", vpnOwnerFile), 0o644); err != nil {
+		t.Skip("no mkfifo here:", err)
+	}
+	done := make(chan bool, 1)
+	go func() {
+		blk, failed := b.vpnOwnerItems(belgrade(10, 0))
+		done <- blk == nil && failed
+	}()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("a FIFO must be a failed source")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("reading a FIFO blocks")
 	}
 }

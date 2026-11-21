@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log"
 	"net/url"
 	"regexp"
 	"sort"
@@ -25,10 +26,10 @@ import (
 const (
 	// maxVisibleItems is the gateway's cap of items drawn per section; statusbot keeps it when it adds an own item.
 	maxVisibleItems = 5
-	// maxBriefRows and maxBriefCols bound the v3 keyboard: a promise row is «N · В задачу | Уже есть | ✖» (the gateway
-	// sends at most 60 buttons, Telegram allows 100).
-	maxBriefRows = 20
-	maxBriefCols = 3
+	// maxBriefButtons is Telegram's limit of buttons in one inline keyboard (the gateway sends at most 60); a row holds at most
+	// maxBriefCols of them: a promise row is «N · В задачу | Уже есть | ✖».
+	maxBriefButtons = 100
+	maxBriefCols    = 3
 	// maxBriefLabel is the contract's label limit.
 	maxBriefLabel = 44
 	// inlineMaxRunes: a short secondary stays on the primary's line in the sections that draw it inline.
@@ -357,30 +358,44 @@ func homelabSection(wrong []string) (v3Section, bool) {
 	return s, true
 }
 
-// trimOnce takes one item out of the lowest section that has one: the last item of its `more` first (the label already counts
-// it), then of its `note`, then the last visible item, which turns into a count in `more`. Headers, labels and the keyboard are
-// never touched. With `protected`, sections whose items belong to buttons are skipped unless `all` is set (the last resort).
-// Reports whether anything was removed.
-func trimOnce(secs []v3Section, protected map[string]bool, all bool) bool {
+// Trim stages: the order in which trimOnce takes things out of an over-long message.
+const (
+	trimCollapsed = iota // more/note items of every section and the visible items of sections without buttons, lowest section first
+	trimHomelab          // the 🏠 lines (rare alarms: the last of the sections without buttons)
+	trimButtons          // the visible items of sections that carry buttons (the last resort)
+)
+
+// trimOnce takes one item out of the message at the given stage and reports whether anything was removed. Within a section the
+// last item of its `more` goes first (its label already counts it), then of its `note`, then the last visible item, which turns
+// into a count in `more`. Headers, labels and the keyboard are never touched. `buttons` names the sections whose visible items
+// carry buttons: only those visible items are protected until the last stage, so collapsed items of any section, promises
+// included, are trimmed like any other `more` item.
+func trimOnce(secs []v3Section, buttons map[string]bool, stage int) bool {
 	for i := len(secs) - 1; i >= 0; i-- {
 		s := &secs[i]
-		if protected[s.Key] && !all {
+		isHomelab := s.Key == keyHomelab
+		if (stage == trimCollapsed && isHomelab) || (stage == trimHomelab && !isHomelab) {
 			continue
 		}
-		switch {
-		case s.More != nil && len(s.More.Items) > 0:
-			s.More.Items = s.More.Items[:len(s.More.Items)-1]
-		case s.Note != nil && len(s.Note.Items) > 0:
-			s.Note.Items = s.Note.Items[:len(s.Note.Items)-1]
-		case len(s.Items) > 0:
-			s.Items = s.Items[:len(s.Items)-1]
-			if s.More == nil {
-				s.More = &v3Expand{Label: "…ещё 1"}
-			} else {
-				s.More.Label = bumpLabel(s.More.Label)
+		if stage != trimButtons {
+			if s.More != nil && len(s.More.Items) > 0 {
+				s.More.Items = s.More.Items[:len(s.More.Items)-1]
+				return true
 			}
-		default:
+			if s.Note != nil && len(s.Note.Items) > 0 {
+				s.Note.Items = s.Note.Items[:len(s.Note.Items)-1]
+				return true
+			}
+		}
+		// visible items: unprotected sections in the first two stages, sections with buttons only in the last
+		if len(s.Items) == 0 || (stage == trimButtons) != buttons[s.Key] {
 			continue
+		}
+		s.Items = s.Items[:len(s.Items)-1]
+		if s.More == nil {
+			s.More = &v3Expand{Label: "…ещё 1"}
+		} else {
+			s.More.Label = bumpLabel(s.More.Label)
 		}
 		return true
 	}
@@ -389,36 +404,109 @@ func trimOnce(secs []v3Section, protected map[string]bool, all bool) bool {
 
 var promiseButtonRe = regexp.MustCompile(`^(\d+) · `)
 
-// visiblePromiseButtons drops the whole row of every promise button «N · …» whose item N is not in the visible part of 🙋
-// «Новые обещания»: a button belongs to a promise the owner can see. Rows without a number (««…» — это другое») stay.
-func visiblePromiseButtons(bs []digestButton, secs []v3Section) []digestButton {
+// otherLabelSuffix ends the label of the button that returns a matched promise to the new list.
+const otherLabelSuffix = "это другое"
+
+// planButtons is the keyboard of the message as it is drawn: every button of a row the owner can act on, nothing else.
+//   - A promise row «N · В задачу | Уже есть | ✖» stays only when promise N is among the visible items of 🤝; a row of the
+//     promises section with no number and no «это другое» label (the gateway skipped «N · В задачу») is dropped.
+//   - An «это другое» row belongs to a line of the `note` quote, in the gateway's order; it stays only for the note items that
+//     are still drawn.
+//
+// Rows of other sections are kept as the gateway sent them.
+func planButtons(bs []digestButton, secs []v3Section) []digestButton {
 	visible := map[int]bool{}
+	noteLeft := 0
 	for _, s := range secs {
-		if s.Key == keyPromises {
-			for _, it := range s.Items {
-				visible[it.N] = true
-			}
+		if s.Key != keyPromises {
+			continue
+		}
+		for _, it := range s.Items {
+			visible[it.N] = true
+		}
+		if s.Note != nil {
+			noteLeft = len(s.Note.Items)
 		}
 	}
-	hidden := map[int]bool{}
+	drop := map[int]bool{}
+	others := 0
+	seenRow := map[int]bool{}
 	for _, b := range bs {
 		if b.Section != keyPromises {
 			continue
 		}
 		if m := promiseButtonRe.FindStringSubmatch(b.Label); m != nil {
 			if n, _ := strconv.Atoi(m[1]); !visible[n] {
-				hidden[b.Row] = true
+				drop[b.Row] = true
 			}
+			continue
+		}
+		if seenRow[b.Row] || drop[b.Row] {
+			continue
+		}
+		if strings.HasSuffix(strings.TrimSpace(b.Label), otherLabelSuffix) {
+			seenRow[b.Row] = true
+			others++
+			if others > noteLeft {
+				drop[b.Row] = true
+			}
+		}
+	}
+	// A promises-section row with neither a number nor «это другое» has lost its «N · В задачу»: drop the whole row.
+	rowHasNumber := map[int]bool{}
+	rowIsOther := map[int]bool{}
+	for _, b := range bs {
+		if b.Section != keyPromises {
+			continue
+		}
+		if promiseButtonRe.MatchString(b.Label) {
+			rowHasNumber[b.Row] = true
+		}
+		if strings.HasSuffix(strings.TrimSpace(b.Label), otherLabelSuffix) {
+			rowIsOther[b.Row] = true
 		}
 	}
 	var out []digestButton
 	for _, b := range bs {
-		if b.Section == keyPromises && hidden[b.Row] {
+		if b.Section == keyPromises && (drop[b.Row] || !rowHasNumber[b.Row] && !rowIsOther[b.Row]) {
 			continue
 		}
 		out = append(out, b)
 	}
 	return out
+}
+
+// demotePromise takes the last visible promise (with its text lines) out of the visible items into `more`: its buttons go with
+// it. Reports whether there was one.
+func demotePromise(secs []v3Section) bool {
+	for i := range secs {
+		s := &secs[i]
+		if s.Key != keyPromises || len(s.Items) == 0 {
+			continue
+		}
+		last := s.Items[len(s.Items)-1]
+		s.Items = s.Items[:len(s.Items)-1]
+		if s.More == nil {
+			s.More = &v3Expand{Label: "…ещё 1"}
+		} else {
+			s.More.Label = bumpLabel(s.More.Label)
+		}
+		s.More.Items = append([]v3Item{last}, s.More.Items...)
+		return true
+	}
+	return false
+}
+
+// dropLastNote takes the last line of the promises `note` quote (and with it, in planButtons, its «это другое» row).
+func dropLastNote(secs []v3Section) bool {
+	for i := range secs {
+		s := &secs[i]
+		if s.Key == keyPromises && s.Note != nil && len(s.Note.Items) > 0 {
+			s.Note.Items = s.Note.Items[:len(s.Note.Items)-1]
+			return true
+		}
+	}
+	return false
 }
 
 // composeDigest builds the v3 message: the head, the sections in the contract's order with a blank line between them, the one
@@ -471,10 +559,10 @@ func composeDigest(in digestInput) (string, string) {
 	}
 	head := briefHead(in.Now, in.Scheduled, top, extra)
 
-	// Sections that carry buttons keep their items until nothing else is left to cut.
-	protected := map[string]bool{}
+	// Sections that carry buttons keep their visible items until nothing else is left to cut.
+	withButtons := map[string]bool{}
 	for _, b := range buttons {
-		protected[b.Section] = true
+		withButtons[b.Section] = true
 	}
 	build := func() string {
 		parts := []string{head}
@@ -492,13 +580,27 @@ func composeDigest(in digestInput) (string, string) {
 		return strings.Join(parts, "\n\n")
 	}
 	text := build()
-	for visibleLen(text) > maxMessageChars {
-		if !trimOnce(secs, protected, false) && !trimOnce(secs, protected, true) {
+	var plan []digestButton
+	for {
+		for visibleLen(text) > maxMessageChars {
+			if !trimOnce(secs, withButtons, trimCollapsed) && !trimOnce(secs, withButtons, trimHomelab) && !trimOnce(secs, withButtons, trimButtons) {
+				break
+			}
+			text = build()
+		}
+		// Plan the keyboard against Telegram's limit before sending: when the rows do not fit, fewer promises are visible (their
+		// text lines go to `more` with their buttons), then fewer «уже в работе» lines; a row is never dropped on its own.
+		plan = planButtons(buttons, secs)
+		if len(plan) <= maxBriefButtons {
+			break
+		}
+		if !demotePromise(secs) && !dropLastNote(secs) {
+			log.Printf("digest: %d buttons of sections other than promises: over Telegram's limit of %d", len(plan), maxBriefButtons)
 			break
 		}
 		text = build()
 	}
-	return text, briefKeyboard(visiblePromiseButtons(buttons, secs))
+	return text, briefKeyboard(plan)
 }
 
 func dedupe(ss []string) []string {
@@ -515,7 +617,7 @@ func dedupe(ss []string) []string {
 
 // briefKeyboard turns the buttons into the v3 inline keyboard: buttons with the same row share a keyboard row (up to three).
 func briefKeyboard(buttons []digestButton) string {
-	return buttonsKeyboardN(buttons, maxBriefRows, maxBriefCols, maxBriefLabel)
+	return buttonsKeyboardN(buttons, maxBriefButtons, maxBriefCols, maxBriefLabel)
 }
 
 // ── reading the gateway's answer ──────────────────────────────────────────

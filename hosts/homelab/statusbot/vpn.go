@@ -5,11 +5,13 @@ package main
 //
 //	{"version":1,"date":"2026-11-21","items":[{"text":"Смени IP фронтов: …","why":"…","since":"2026-11-20"}]}
 //
-// statusbot (root) reads today's file (the date is the Belgrade day: the run starts at 06:45 Belgrade, the directory is named
-// by the UTC date of that run, the same day). The model wrote the directory, so nothing in it is trusted: a symlink is refused
-// (a link to a secret would end up in Telegram), the size is capped, every text is cut and escaped when drawn, and only https
-// is ever linked (the items carry no links at all). A missing file is silent before 07:30 Belgrade (the digest has not run
-// yet) and a failed source «VPN» after it; so is a file that does not parse.
+// statusbot (root) reads today's file. «Today» is the UTC day, like the writer's (`date -u +%F`): the timer starts the run at
+// 05:45 UTC, which is 06:45 or 07:45 in Belgrade depending on daylight saving, so the day and the deadline are both in UTC.
+// The model wrote the directory, so nothing in it is trusted: a symlink or a non-regular file is refused (a link to a secret
+// would end up in Telegram, a FIFO would block the read), the size is capped, every text is cut and escaped when drawn, and
+// only https is ever linked (the items carry no links at all). A missing file is silent until the deadline (the run's start plus
+// a grace for collect, write and send; vpnDueUTCMinutes, derived from the timer in vpn-digest.nix) and a failed source «VPN»
+// after it; so is a file that does not parse.
 
 import (
 	"encoding/json"
@@ -26,8 +28,9 @@ import (
 )
 
 const (
-	// vpnDueMinutes is 07:30 Belgrade: from then on the day's owner-items.json has to exist.
-	vpnDueMinutes = 7*60 + 30
+	// vpnDueUTCDefault is 06:45 UTC (the timer's 05:45 UTC run plus an hour): from then on the day's owner-items.json has to exist.
+	// The config key vpnDueUtcMinutes (computed from the timer in vpn-digest.nix) overrides it.
+	vpnDueUTCDefault = 6*60 + 45
 	// vpnFileMax bounds what is read (a real file is under 2 KB).
 	vpnFileMax = 64 << 10
 	// vpnItemMax bounds the items taken from the file and the length of an item's text.
@@ -56,9 +59,13 @@ func (b *Bot) vpnOwnerItems(now time.Time) (block *vpnBlock, failed bool) {
 		return nil, false
 	}
 	loc := digestLocation()
-	t := now.In(loc)
-	due := t.Hour()*60+t.Minute() >= vpnDueMinutes
-	day := t.Format(vpnDayLayout)
+	dueAt := b.cfg.VPNDueUTCMinutes
+	if dueAt <= 0 {
+		dueAt = vpnDueUTCDefault
+	}
+	utc := now.UTC()
+	due := utc.Hour()*60+utc.Minute() >= dueAt
+	day := utc.Format(vpnDayLayout)
 	dayDir := filepath.Join(dir, day)
 	file := filepath.Join(dayDir, vpnOwnerFile)
 
@@ -76,12 +83,19 @@ func (b *Bot) vpnOwnerItems(now time.Time) (block *vpnBlock, failed bool) {
 		logVPN("%s is not a regular file of at most %d bytes", file, vpnFileMax)
 		return nil, true
 	}
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK: a FIFO swapped in after the Lstat must not block the open; O_NOFOLLOW: nor a symlink. The opened descriptor is
+	// checked again (the file may have been swapped between the Lstat and the open).
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		logVPN("%v", err)
 		return nil, true
 	}
 	defer f.Close()
+	fst, err := f.Stat()
+	if err != nil || !fst.Mode().IsRegular() || fst.Size() > vpnFileMax || !os.SameFile(fi, fst) {
+		logVPN("%s changed or is not a regular file of at most %d bytes", file, vpnFileMax)
+		return nil, true
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, vpnFileMax+1))
 	if err != nil || len(raw) > vpnFileMax {
 		logVPN("%s: read failed or too long", file)
