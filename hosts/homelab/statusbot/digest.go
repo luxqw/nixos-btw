@@ -642,6 +642,9 @@ func (a *approver) runTap(cq callbackQuery, id string) {
 	code, raw, err := a.gatewayVia(a.tapc, "POST", "/bot/action/"+id, struct{}{})
 	if err != nil || code >= 500 {
 		log.Printf("digest: action %s: %v (HTTP %d)", id, err, code)
+		if strings.HasPrefix(tappedLabel(cq), "↩") {
+			return // the row keeps its mark and the undo button: pressing it again is the retry
+		}
 		a.markTapped(cq, "⚠️ Шлюз не ответил, нажми ещё раз", true)
 		return
 	}
@@ -679,6 +682,12 @@ func (a *approver) runTap(cq callbackQuery, id string) {
 	label := strings.TrimSpace(res.Mark)
 	if label == "" {
 		label = tappedLabel(cq)
+	}
+	// A press on «↩ N · вернуть» that does not end done (refused, queued, still running) takes only the undo button off the row:
+	// the mark of the decision stays, whatever the answer says. (A gateway that did not answer is handled above.)
+	if res.State != "done" && strings.HasPrefix(tappedLabel(cq), "↩") {
+		a.editTapped(cq, "", tapEdit{dropPressed: true})
+		return
 	}
 	switch res.State {
 	case "done":
@@ -742,6 +751,8 @@ type tapEdit struct {
 	strike   *tapLine // the promise line to strike through, with the outcome after it
 	restore  []button // after an undo: the buttons that replace the row
 	unstrike int      // after an undo: the promise whose line is struck through no more
+	// dropPressed takes the pressed button out of its row and leaves the rest (the mark) as it is.
+	dropPressed bool
 }
 
 // markTapped replaces the tapped button's keyboard row with one button «mark» (inert, so nobody presses twice; with
@@ -792,6 +803,18 @@ func (a *approver) editTapped(cq callbackQuery, mark string, ed tapEdit) {
 			continue
 		}
 		found = true
+		if ed.dropPressed {
+			var keep []button
+			for _, btn := range row {
+				if btn.CallbackData != cq.Data {
+					keep = append(keep, btn)
+				}
+			}
+			if len(keep) > 0 {
+				out = append(out, keep)
+			}
+			continue
+		}
 		if len(ed.restore) > 0 {
 			out = append(out, ed.restore)
 			continue

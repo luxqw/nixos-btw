@@ -250,11 +250,11 @@ func labels(rows [][]button) string {
 }
 
 const (
-	tapAccept = `{"ok":true,"status_text":"Готово","state":"done","mark":"1 · в SP","line":{"n":1,"outcome":"задача в SP"},"undo":{"action_id":"c00000000001","label":"↩ 1 · вернуть"}}`
+	tapAccept = `{"ok":true,"status_text":"Готово","state":"done","mark":"1 · в SP","line":{"n":1,"outcome":"задача в SP"}}`
 	tapDrop   = `{"ok":true,"status_text":"Готово","state":"done","mark":"2 · убрано","done_glyph":"✖","line":{"n":2,"outcome":"убрано"},"undo":{"action_id":"c00000000002","label":"↩ 2 · вернуть"}}`
 )
 
-func TestATapStrikesTheLineAndLeavesTheMarkWithAnUndoButton(t *testing.T) {
+func TestATapOnAddToTasksStrikesTheLineAndLeavesTheMarkAloneWithNoUndo(t *testing.T) {
 	e := newDigestEnv(t, true)
 	orig := mockAText(t)
 	rows := mockAKeyboard(t)
@@ -264,11 +264,11 @@ func TestATapStrikesTheLineAndLeavesTheMarkWithAnUndoButton(t *testing.T) {
 	if l := lineOf(text.Text, "1. Починить"); l != "1. Починить VPN Нику · Nik, 04.11 → задача в SP" {
 		t.Fatalf("the line: %q", l)
 	}
-	if got := labels(kb); got != "✅ 1 · в SP|↩ 1 · вернуть;2 · В задачу|2 · Не надо;3 · В задачу|3 · Не надо;5 · это другое" {
+	if got := labels(kb); got != "✅ 1 · в SP;2 · В задачу|2 · Не надо;3 · В задачу|3 · Не надо;5 · это другое" {
 		t.Fatalf("keyboard %q", got)
 	}
-	if kb[0][0].CallbackData != "x:a00000000001" || kb[0][1].CallbackData != "a:c00000000001" {
-		t.Fatalf("the mark is inert, the undo button presses: %+v", kb[0])
+	if kb[0][0].CallbackData != "x:a00000000001" {
+		t.Fatalf("the mark is inert: %+v", kb[0])
 	}
 	if n := len(e.tg.of("editMessageReplyMarkup")); n != 0 {
 		t.Fatalf("one edit carries the text and the keyboard, got %d separate keyboard edits", n)
@@ -295,15 +295,15 @@ func TestUndoPutsTheLineAndTheTwoButtonsBack(t *testing.T) {
 	e := newDigestEnv(t, true)
 	orig := mockAText(t)
 	rows := mockAKeyboard(t)
-	e.gw.tapBody = tapAccept
-	e.tap(digestCbText(55, "a:a00000000001", orig, rows...))
-	// the owner presses «↩ 1 · вернуть»: Telegram sends the message as it was last edited
+	e.gw.tapBody = tapDrop
+	e.tap(digestCbText(55, "a:a00000000004", orig, rows...))
+	// the owner presses «↩ 2 · вернуть»: Telegram sends the message as it was last edited
 	struck, kb := lastTextEdit(t, e)
 	e.tg.mu.Lock()
 	e.tg.calls = nil
 	e.tg.mu.Unlock()
-	e.gw.tapBody = `{"ok":true,"status_text":"Вернул","state":"done","restore":{"n":1,"buttons":[{"label":"1 · В задачу","action_id":"d00000000001"},{"label":"1 · Не надо","action_id":"d00000000002"}]}}`
-	e.tap(digestCbText(55, "a:c00000000001", struck, kb...))
+	e.gw.tapBody = `{"ok":true,"status_text":"Вернул","state":"done","restore":{"n":2,"buttons":[{"label":"2 · В задачу","action_id":"a00000000003"},{"label":"2 · Не надо","action_id":"a00000000004"}]}}`
+	e.tap(digestCbText(55, "a:c00000000002", struck, kb...))
 	back, kb2 := lastTextEdit(t, e)
 	if back.Text != orig.Text || !reflect.DeepEqual(back.Entities, orig.Entities) {
 		t.Fatalf("the message is not as it was:\n%s", back.Text)
@@ -311,8 +311,46 @@ func TestUndoPutsTheLineAndTheTwoButtonsBack(t *testing.T) {
 	if got := labels(kb2); got != "1 · В задачу|1 · Не надо;2 · В задачу|2 · Не надо;3 · В задачу|3 · Не надо;5 · это другое" {
 		t.Fatalf("keyboard %q", got)
 	}
-	if kb2[0][0].CallbackData != "a:d00000000001" || kb2[0][1].CallbackData != "a:d00000000002" {
-		t.Fatalf("the restored buttons press again: %+v", kb2[0])
+	if kb2[1][0].CallbackData != "a:a00000000003" || kb2[1][1].CallbackData != "a:a00000000004" {
+		t.Fatalf("the restored buttons press again: %+v", kb2[1])
+	}
+}
+
+// An undo that does not end done never replaces the mark: only the undo button goes.
+func TestAnUndoThatFailsIsQueuedOrHasNoGatewayKeepsTheMark(t *testing.T) {
+	for name, c := range map[string]struct {
+		code int
+		body string
+		down bool
+		row  string
+	}{
+		"refused": {200, `{"ok":false,"status_text":"Не получилось: обещание не найдено","state":"failed"}`, false, "✖ 2 · убрано"},
+		"queued":  {200, `{"ok":true,"status_text":"Сделаю","state":"queued"}`, false, "✖ 2 · убрано"},
+		"running": {200, `{"ok":true,"status_text":"Уже делаю","state":"running"}`, false, "✖ 2 · убрано"},
+		"expired": {410, `{"ok":false,"status_text":"Кнопка устарела","state":"expired"}`, false, "✖ 2 · убрано"},
+		"down":    {200, ``, true, "✖ 2 · убрано|↩ 2 · вернуть"}, // the undo button stays: pressing it again is the retry
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newDigestEnv(t, true)
+			e.gw.tapBody = tapDrop
+			e.tap(digestCbText(55, "a:a00000000004", mockAText(t), mockAKeyboard(t)...))
+			struck, kb := lastTextEdit(t, e)
+			e.gw.tapCode, e.gw.tapBody, e.gw.down = c.code, c.body, c.down
+			e.tap(digestCbText(55, "a:c00000000002", struck, kb...))
+			if c.down { // nothing is edited at all: the first (text) edit is the only one
+				if n := len(e.tg.of("editMessageReplyMarkup")) + len(e.tg.of("editMessageText")); n != 1 {
+					t.Fatalf("the row was edited while the gateway was down: %d edits", n)
+				}
+				return
+			}
+			rows := lastEdit(t, e)
+			if got := labels(rows[1:2]); got != c.row {
+				t.Fatalf("row %q, want %q", got, c.row)
+			}
+			if strings.Contains(labels(rows), "⚠️") {
+				t.Fatalf("a refusal replaced a mark: %s", labels(rows))
+			}
+		})
 	}
 }
 
@@ -331,7 +369,7 @@ func TestTwoTapsOnOneMessageKeepEachOthersStrikes(t *testing.T) {
 	if !strings.Contains(text.Text, "1. Починить VPN Нику · Nik, 04.11 → задача в SP") || !strings.Contains(text.Text, "2. Отдать Val наличными за кино · 17.11 → убрано") {
 		t.Fatalf("a strike was lost:\n%s", text.Text)
 	}
-	if got := labels(kb); !strings.HasPrefix(got, "✅ 1 · в SP|↩ 1 · вернуть;✖ 2 · убрано|↩ 2 · вернуть;") {
+	if got := labels(kb); !strings.HasPrefix(got, "✅ 1 · в SP;✖ 2 · убрано|↩ 2 · вернуть;") {
 		t.Fatalf("a mark was lost: %q", got)
 	}
 }
@@ -344,8 +382,8 @@ func TestAMessageWithoutItsTextGetsTheKeyboardEditOnly(t *testing.T) {
 		t.Fatal("the text was edited without being known")
 	}
 	rows := lastEdit(t, e)
-	if rows[0][0].Text != "✅ 1 · в SP" || rows[0][1].Text != "↩ 1 · вернуть" {
-		t.Fatalf("the mark and the undo button still go in: %+v", rows[0])
+	if rows[0][0].Text != "✅ 1 · в SP" || len(rows[0]) != 1 {
+		t.Fatalf("the mark goes in: %+v", rows[0])
 	}
 }
 
