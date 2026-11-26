@@ -405,6 +405,7 @@ in {
 
   age.secrets = {
     dispatcher-github = secret "dispatcher-github";
+    dispatcher-approval-github = secret "dispatcher-approval-github"; # 4.1: approval page login (separate OAuth App on :8443)
     lux-password = secret "lux-password";
     wg-home = secret "wg-home";
     cloudflare = secret "cloudflare";
