@@ -130,11 +130,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1795301082,
-        "narHash": "sha256-OCY2QL+hxa6IOSxAaq5MywSzIekQmKgI/E/j+E7nRC4=",
+        "lastModified": 1795379972,
+        "narHash": "sha256-w38Z81YvJ2Gmw2yB9AYLXxbSqLqgB3yWvQwveCYlChE=",
         "ref": "main",
-        "rev": "98f3fb815523900721931742f3d85e2c76f7451c",
-        "revCount": 206,
+        "rev": "aeb8fc142a7f5ff97afab11469612535bf161e83",
+        "revCount": 209,
         "type": "git",
         "url": "ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/dispatcher.git"
       },
