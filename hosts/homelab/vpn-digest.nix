@@ -33,7 +33,7 @@
 # homelab could reach the fleet with the owner's wg identity during the window.
 # Caveats:
 #  - Shared key: homelab uses the same peer key as the laptop's `servers` tunnel. WireGuard keeps one endpoint per peer on the
-#    bastion, so while the tunnel is up here (a few minutes at 05:45 UTC) traffic that the laptop sends to a fleet IP through its own
+#    bastion, so while the tunnel is up here (a few minutes at 08:30 UTC) traffic that the laptop sends to a fleet IP through its own
 #    tunnel re-roams the endpoint there and one side stalls until the other sends again (PersistentKeepalive is 0). `servers` on
 #    the laptop is an autostart tunnel and always up, so the conflict only bites when the laptop actively talks to the fleet during
 #    the window (ssh, curl, monitoring). For a dry run, stop `servers` on the laptop first (`tunnel down servers`) or accept it.
@@ -69,10 +69,11 @@
   digestDir = "${vpnRoot}/.scratch/monitoring-automation-2026-11-20/digest";
   bare = "${home}/digest.git";
   lockFile = "/run/lock/vpn-digest.lock";
-  # The timer starts a run at 05:45 UTC (the time is the same all year, unlike Belgrade's). A run that has not left today's
+  # The timer starts a run at 08:30 UTC = 09:30 Belgrade in winter (owner 28.11: read around 10:00, before statusbot's 10:00
+  # brief; the time is the same all year, unlike Belgrade's). A run that has not left today's
   # owner-items.json an hour later (collect up to 15 min, write up to 30, send up to 10) counts as missing for statusbot's morning
   # brief: dueUtcMinutes is the minute of the UTC day from which it says so.
-  runUtcMinutes = 5 * 60 + 45;
+  runUtcMinutes = 8 * 60 + 30;
   dueUtcMinutes = runUtcMinutes + 60;
   runUtcTime = "${lib.fixedWidthNumber 2 (runUtcMinutes / 60)}:${lib.fixedWidthNumber 2 (lib.mod runUtcMinutes 60)}:00";
 
@@ -226,8 +227,8 @@
         ${lib.optionalString (!dry) ''
           ${common false}
           # A late start (timer with Persistent=true after a boot) must not post a stale digest.
-          if [ "$((10#$(date -u +%H%M)))" -gt 900 ]; then
-            echo "started at $(date -u +%H:%M) UTC, after 09:00 UTC: skipping, nothing sent"
+          if [ "$((10#$(date -u +%H%M)))" -gt 1100 ]; then
+            echo "started at $(date -u +%H:%M) UTC, after 11:00 UTC: skipping, nothing sent"
             exit 1
           fi
           if [ -e "$O/sent.json" ]; then
@@ -708,7 +709,7 @@ in {
     timer.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Arm the daily 05:45 UTC timer. Off until the cutover from the laptop schedule, so the digest is not posted twice.";
+      description = "Arm the daily 08:30 UTC timer. Off until the cutover from the laptop schedule, so the digest is not posted twice.";
     };
     subprocessEnvScrub = lib.mkOption {
       type = lib.types.bool;
