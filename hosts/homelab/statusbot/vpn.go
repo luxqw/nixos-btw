@@ -6,7 +6,7 @@ package main
 //	{"version":1,"date":"2026-11-21","items":[{"text":"Смени IP фронтов: …","why":"…","since":"2026-11-20"}]}
 //
 // statusbot (root) reads today's file. «Today» is the UTC day, like the writer's (`date -u +%F`): the timer starts the run at
-// 05:45 UTC, which is 06:45 or 07:45 in Belgrade depending on daylight saving, so the day and the deadline are both in UTC.
+// 09:30 Belgrade (08:30 or 07:30 UTC depending on daylight saving); the deadline is one UTC minute from the config.
 // The model wrote the directory, so nothing in it is trusted: a symlink or a non-regular file is refused (a link to a secret
 // would end up in Telegram, a FIFO would block the read), the size is capped, every text is cut and escaped when drawn, and
 // only https is ever linked (the items carry no links at all). A missing file is silent until the deadline (the run's start plus
@@ -28,9 +28,9 @@ import (
 )
 
 const (
-	// vpnDueUTCDefault is 06:45 UTC (the timer's 05:45 UTC run plus an hour): from then on the day's owner-items.json has to exist.
+	// vpnDueUTCDefault is 07:55 UTC (25 min after the summer 09:30 Belgrade run): from then on the day's owner-items.json has to exist.
 	// The config key vpnDueUtcMinutes (computed from the timer in vpn-digest.nix) overrides it.
-	vpnDueUTCDefault = 6*60 + 45
+	vpnDueUTCDefault = 7*60 + 55
 	// vpnFileMax bounds what is read (a real file is under 2 KB).
 	vpnFileMax = 64 << 10
 	// vpnItemMax bounds the items taken from the file and the length of an item's text.
@@ -133,11 +133,11 @@ func (b *Bot) vpnOwnerItems(now time.Time) (block *vpnBlock, failed bool) {
 	return &vpnBlock{At: at.In(loc).Format("15:04"), Items: items}, false
 }
 
-// missingIsFailure: an absent file is a failure only from 07:30 on; any other error (permissions, I/O) is one at any time.
+// missingIsFailure: an absent file is a failure only from the due minute on; any other error (permissions, I/O) is one at any time.
 func missingIsFailure(err error, due bool, what string) bool {
 	if errors.Is(err, fs.ErrNotExist) {
 		if due {
-			logVPN("%s is missing after 07:30", what)
+			logVPN("%s is missing after the due time", what)
 		}
 		return due
 	}

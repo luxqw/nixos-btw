@@ -33,7 +33,7 @@
 # homelab could reach the fleet with the owner's wg identity during the window.
 # Caveats:
 #  - Shared key: homelab uses the same peer key as the laptop's `servers` tunnel. WireGuard keeps one endpoint per peer on the
-#    bastion, so while the tunnel is up here (a few minutes at 08:30 UTC) traffic that the laptop sends to a fleet IP through its own
+#    bastion, so while the tunnel is up here (a few minutes at 09:30 Belgrade) traffic that the laptop sends to a fleet IP through its own
 #    tunnel re-roams the endpoint there and one side stalls until the other sends again (PersistentKeepalive is 0). `servers` on
 #    the laptop is an autostart tunnel and always up, so the conflict only bites when the laptop actively talks to the fleet during
 #    the window (ssh, curl, monitoring). For a dry run, stop `servers` on the laptop first (`tunnel down servers`) or accept it.
@@ -69,13 +69,13 @@
   digestDir = "${vpnRoot}/.scratch/monitoring-automation-2026-11-20/digest";
   bare = "${home}/digest.git";
   lockFile = "/run/lock/vpn-digest.lock";
-  # The timer starts a run at 08:30 UTC = 09:30 Belgrade in winter (owner 28.11: read around 10:00, before statusbot's 10:00
-  # brief; the time is the same all year, unlike Belgrade's). A run that has not left today's
-  # owner-items.json an hour later (collect up to 15 min, write up to 30, send up to 10) counts as missing for statusbot's morning
-  # brief: dueUtcMinutes is the minute of the UTC day from which it says so.
-  runUtcMinutes = 8 * 60 + 30;
-  dueUtcMinutes = runUtcMinutes + 60;
-  runUtcTime = "${lib.fixedWidthNumber 2 (runUtcMinutes / 60)}:${lib.fixedWidthNumber 2 (lib.mod runUtcMinutes 60)}:00";
+  # The timer starts a run at 09:30 Belgrade time all year (owner 28.11: the digest is read around 10:00 and must be ready for
+  # statusbot's 10:00 Belgrade brief): 08:30 UTC in winter, 07:30 UTC in summer. A run takes 3–7 min. statusbot counts a
+  # missing owner-items.json as a failure from dueUtcMinutes (a UTC minute, one value all year): 07:55 UTC, i.e. 25 min after the
+  # summer start, so both the winter brief (09:00 UTC) and the summer brief (08:00 UTC) flag a missing file. Side effect in
+  # winter: an on-demand status between 08:55 and about 09:40 Belgrade may call the file missing before the run has written it.
+  runLocalTime = "09:30:00";
+  dueUtcMinutes = 7 * 60 + 55;
 
   # sha256 of the ciphertext secrets/wg/servers.age that secrets/homelab/vpn-digest-wg.age was made from (the working-tree file at
   # the time, not HEAD's: servers.age had uncommitted owner changes then). Harmless: it is the hash of an encrypted file.
@@ -227,8 +227,8 @@
         ${lib.optionalString (!dry) ''
           ${common false}
           # A late start (timer with Persistent=true after a boot) must not post a stale digest.
-          if [ "$((10#$(date -u +%H%M)))" -gt 1100 ]; then
-            echo "started at $(date -u +%H:%M) UTC, after 11:00 UTC: skipping, nothing sent"
+          if [ "$((10#$(TZ=Europe/Belgrade date +%H%M)))" -gt 1200 ]; then
+            echo "started at $(TZ=Europe/Belgrade date +%H:%M) Belgrade, after 12:00: skipping, nothing sent"
             exit 1
           fi
           if [ -e "$O/sent.json" ]; then
@@ -680,7 +680,7 @@ in {
       type = lib.types.int;
       readOnly = true;
       default = dueUtcMinutes;
-      description = "Minute of the UTC day (the timer's run plus an hour) from which statusbot counts a missing owner-items.json as a failed source.";
+      description = "Minute of the UTC day (07:55, see runLocalTime) from which statusbot counts a missing owner-items.json as a failed source.";
     };
     digestDir = lib.mkOption {
       type = lib.types.str;
@@ -709,7 +709,7 @@ in {
     timer.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Arm the daily 08:30 UTC timer. Off until the cutover from the laptop schedule, so the digest is not posted twice.";
+      description = "Arm the daily 09:30 Belgrade timer. Off until the cutover from the laptop schedule, so the digest is not posted twice.";
     };
     subprocessEnvScrub = lib.mkOption {
       type = lib.types.bool;
@@ -900,7 +900,7 @@ in {
     systemd.timers.vpn-digest = lib.mkIf cfg.timer.enable {
       wantedBy = ["timers.target"];
       timerConfig = {
-        OnCalendar = "*-*-* ${runUtcTime} UTC";
+        OnCalendar = "*-*-* ${runLocalTime} Europe/Belgrade";
         Persistent = true;
         Unit = "vpn-digest.service";
       };

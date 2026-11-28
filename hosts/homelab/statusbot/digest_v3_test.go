@@ -614,21 +614,21 @@ func TestVPNOwnerItemsAreReadFromTodaysFile(t *testing.T) {
 	}
 }
 
-// The deadline is in UTC (the timer runs at 05:45 UTC), so daylight saving in Belgrade does not move it.
+// The deadline is one UTC minute (07:55: 25 min after the summer 09:30 Belgrade run), so daylight saving does not move it.
 func TestVPNMissingFileIsSilentBeforeTheUTCDeadlineAndAFailedSourceAfter(t *testing.T) {
 	b, dir := vpnEnv(t)
 	for _, c := range []struct {
 		h, m   int
 		failed bool
-	}{{0, 10, false}, {5, 45, false}, {6, 44, false}, {6, 45, true}, {10, 0, true}, {23, 59, true}} {
+	}{{0, 10, false}, {6, 45, false}, {7, 54, false}, {7, 55, true}, {10, 0, true}, {23, 59, true}} {
 		at := time.Date(2026, 11, 22, c.h, c.m, 0, 0, time.UTC)
 		blk, failed := b.vpnOwnerItems(at)
 		if blk != nil || failed != c.failed {
 			t.Errorf("%02d:%02d UTC no day directory: block=%v failed=%v, want failed=%v", c.h, c.m, blk, failed, c.failed)
 		}
 	}
-	// summer: the 05:45 UTC run is 07:45 in Belgrade, so 07:30 and 08:00 Belgrade (05:30 and 06:00 UTC) are before the deadline
-	for _, loc := range []time.Time{time.Date(2026, 7, 22, 7, 30, 0, 0, digestLocation()), time.Date(2026, 7, 22, 8, 0, 0, 0, digestLocation())} {
+	// summer: the run is 09:30 Belgrade (07:30 UTC), so 09:00 and 09:30 Belgrade (07:00 and 07:30 UTC) are before the deadline
+	for _, loc := range []time.Time{time.Date(2026, 7, 22, 9, 0, 0, 0, digestLocation()), time.Date(2026, 7, 22, 9, 30, 0, 0, digestLocation())} {
 		if blk, failed := b.vpnOwnerItems(loc); blk != nil || failed {
 			t.Errorf("%v: a run that has not started yet is not a failure (block=%v failed=%v)", loc, blk, failed)
 		}
@@ -649,7 +649,7 @@ func TestVPNMissingFileIsSilentBeforeTheUTCDeadlineAndAFailedSourceAfter(t *test
 	if _, failed := b.vpnOwnerItems(belgrade(7, 0)); failed { // 06:00 UTC
 		t.Error("before the deadline a missing file is not a failure")
 	}
-	if _, failed := b.vpnOwnerItems(belgrade(8, 0)); !failed {
+	if _, failed := b.vpnOwnerItems(belgrade(9, 0)); !failed { // 08:00 UTC
 		t.Error("after the deadline a missing file is a failed source")
 	}
 	// yesterday's file is not today's
