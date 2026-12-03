@@ -435,7 +435,12 @@
 
         # ---- 4. the touch ---------------------------------------------------------------------
         progress touch
-        log "TOUCH REQUIRED: touch the YubiKey within $touch_timeout s only if you started or expect this switch: legion to ''${rev:0:12} (built from ''${rev:0:12}, evaluated as $owner; result ''${new_sys:11:12}): $summary"
+        # ONE deadline for the whole touch window, taken before anything is announced: the notices below
+        # (up to 10 s each when the owner's session is slow) and every pamtester attempt spend this same budget, and
+        # what the notices say is the real window, as a wall-clock time as well as a length.
+        touch_deadline=$((SECONDS + touch_timeout))
+        touch_until=$(date -d "+$touch_timeout seconds" +%H:%M:%S)
+        log "TOUCH REQUIRED: touch the YubiKey within $touch_timeout s (until $touch_until) only if you started or expect this switch: legion to ''${rev:0:12} (built from ''${rev:0:12}, evaluated as $owner; result ''${new_sys:11:12}): $summary"
         if [ "$dry" = 1 ]; then
           log "dry run: stopping before the touch"
           finish dry-run "stopped before the touch"
@@ -443,16 +448,50 @@
         fi
         # The touch cannot be bound to this request (any touch given while the unit waits completes
         # it), so the notice says what is being approved and when to touch at all.
-        msg="Коснись YubiKey в течение $touch_timeout с, только если ты сам это запустил или ждёшь переключения. Переключить legion на ''${rev:0:12}: собрано из ''${rev:0:12} (вычислено от $owner), результат ''${new_sys:11:12}. $summary"
+        msg="Коснись YubiKey до $touch_until (в течение $touch_timeout с), только если ты сам это запустил или ждёшь переключения. Переключить legion на ''${rev:0:12}: собрано из ''${rev:0:12} (вычислено от $owner), результат ''${new_sys:11:12}. $summary"
         title="legion: нужно касание ключа"
+        # Neither owner-run command inherits the unit's lock descriptor (9), so a notice process that outlives
+        # this script cannot hold the lock.
+        notice_ms=$(((touch_deadline - SECONDS) * 1000))
+        [ "$notice_ms" -ge 1000 ] || notice_ms=1000
         timeout 10 systemd-run --machine="$owner@.host" --user --collect --quiet \
-            "$notify_send" -u critical -t $((touch_timeout * 1000)) -a nixos-agent-switch "$title" "$msg" \
+            "$notify_send" -u critical -t "$notice_ms" -a nixos-agent-switch "$title" "$msg" 9>&- \
           || timeout 10 setpriv --reuid "$owner_uid" --regid "$owner_gid" --init-groups \
             env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$owner_uid/bus" \
-            "$notify_send" -u critical -t $((touch_timeout * 1000)) -a nixos-agent-switch "$title" "$msg" \
+            "$notify_send" -u critical -t "$notice_ms" -a nixos-agent-switch "$title" "$msg" 9>&- \
           || log "no desktop notification (the touch prompt is only in the journal)"
 
-        if ! timeout "$touch_timeout" pamtester nixos-agent-switch "$owner" authenticate; then
+        # pam_u2f gives up on its own after ~30 s of waiting (and at once when no key is plugged in), so one
+        # `timeout $touch_timeout pamtester` does not wait touch_timeout seconds. Retry pamtester until the deadline
+        # taken above: each attempt is capped at the time left, retries are quiet (the first attempt keeps the PAM
+        # prompt in the journal), and the no-touch result is written at the deadline. A touch that completes after
+        # the deadline is not accepted (fail closed): the notices promised the window ends there.
+        touch_ok=0 touch_attempt=0
+        while :; do
+          left=$((touch_deadline - SECONDS))
+          [ "$left" -gt 0 ] || break
+          touch_attempt=$((touch_attempt + 1))
+          if [ "$touch_attempt" -eq 1 ]; then
+            if timeout "$left" pamtester nixos-agent-switch "$owner" authenticate 9>&-; then
+              touch_ok=1
+              break
+            fi
+          elif timeout "$left" pamtester nixos-agent-switch "$owner" authenticate >/dev/null 2>&1 9>&-; then
+            touch_ok=1
+            break
+          fi
+          if [ "$touch_attempt" -eq 2 ]; then
+            log "no touch yet; asking again until $touch_until"
+          fi
+          if [ "$((touch_deadline - SECONDS))" -gt 1 ]; then
+            sleep 1
+          fi
+        done
+        if [ "$touch_ok" = 1 ] && [ "$SECONDS" -ge "$touch_deadline" ]; then
+          log "a touch arrived after the deadline ($touch_until); not accepted"
+          touch_ok=0
+        fi
+        if [ "$touch_ok" != 1 ]; then
           finish no-touch "no YubiKey touch within $touch_timeout s (or authentication failed)"
           exit 1
         fi
@@ -568,7 +607,8 @@ in {
     };
     touchTimeoutSec = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 60;
+      default = 180;
+      description = "How long the unit waits for the YubiKey touch.";
     };
     evalTimeoutSec = lib.mkOption {
       type = lib.types.ints.positive;
