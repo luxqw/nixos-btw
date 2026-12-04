@@ -32,7 +32,6 @@
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    millennium.url = "github:SteamClientHomebrew/Millennium?dir=packages/nix";
     pumpkin = {
       url = "git+https://github.com/Pumpkin-MC/Pumpkin?shallow=1&submodules=1";
       inputs.nixpkgs.follows = "nixpkgs";

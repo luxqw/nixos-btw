@@ -658,12 +658,18 @@ in {
 
   virtualisation.docker.enable = true;
 
-  programs.gamemode.enable = true;
+  # The platform profile stays "balanced" otherwise, which caps CPU/GPU power on the Legion.
+  programs.gamemode = {
+    enable = true;
+    settings.custom = {
+      start = "${pkgs.power-profiles-daemon}/bin/powerprofilesctl set performance";
+      end = "${pkgs.power-profiles-daemon}/bin/powerprofilesctl set balanced";
+    };
+  };
   programs.gamescope.enable = true;
 
   programs.steam = {
     enable = true;
-    package = inputs.millennium.packages.${system}.millennium-steam;
     remotePlay.openFirewall = true;
     dedicatedServer.openFirewall = true;
   };
