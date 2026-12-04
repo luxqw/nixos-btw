@@ -18,6 +18,14 @@
     fsType = "ext4";
   };
 
+  # Own partition (space taken from Windows) so the store no longer fills /home.
+  fileSystems."/nix" = {
+    device = "/dev/disk/by-label/nix";
+    fsType = "ext4";
+    neededForBoot = true;
+    options = ["noatime"];
+  };
+
   fileSystems."/boot" = {
     device = "/dev/disk/by-uuid/8665-2DBE";
     fsType = "vfat";
