@@ -178,7 +178,10 @@ in {
   };
 
   boot.loader.systemd-boot.enable = true;
-  boot.loader.systemd-boot.configurationLimit = 5;
+  # The ESP is 200M and shared with Windows (~35M), so keep few generations and small initrds.
+  boot.loader.systemd-boot.configurationLimit = 3;
+  boot.initrd.compressor = "xz";
+  boot.initrd.compressorArgs = ["-9e" "--check=crc32"];
   boot.loader.efi.canTouchEfiVariables = true;
   boot.kernelPackages = pkgs.linuxPackages_latest;
 
@@ -325,6 +328,9 @@ in {
         powerManagement.finegrained = lib.mkForce true;
       };
       environment.sessionVariables.LIBVA_DRIVER_NAME = "radeonsi";
+      # Same initrd as the main entry (only nvidia options differ, and nvidia loads after the initrd),
+      # so the ESP holds one initrd per generation instead of two.
+      boot.initrd.systemd.contents."/etc/modprobe.d/nixos.conf".source = lib.mkForce config.environment.etc."modprobe.d/nixos.conf".source;
     };
   };
 
