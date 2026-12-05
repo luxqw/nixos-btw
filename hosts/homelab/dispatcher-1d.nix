@@ -5,7 +5,10 @@
     enable = true;
     rpId = "homelab.tail9d9e5b.ts.net";
     origin = "https://homelab.tail9d9e5b.ts.net:8443";
-    serve = true; # tailscale serve --bg --https=8443, tailnet only (never Funnel)
+    serve = true;
+    # 4.2a: the approval page `/` on :8443 is public via Tailscale Funnel; enrolment stays tailnet-only on enrolServePort
+    # (default 8445). Rollback: funnel = false + deploy-homelab (the page goes back to tailnet-only serve).
+    funnel = true;
     # 4.1 (audit H1): owner GitHub login on every approval route. A separate OAuth App ("dispatcher approvals"), callback
     # https://homelab.tail9d9e5b.ts.net:8443/login/callback; the client secret comes from agenix via LoadCredential.
     login = {
