@@ -508,8 +508,15 @@ in {
       ".local/state/dms"
       ".agents"
       ".local/share/dispatcher/snapshots"
+      ".local/state/dispatcher"
     ];
-    exclude = buildDirs;
+    # Path-anchored: a bare "*.lock" would also drop every Cargo.lock/flake.lock under Documents.
+    exclude =
+      buildDirs
+      ++ [
+        "/home/lux/.local/state/dispatcher/*.lock"
+        "/home/lux/.local/state/dispatcher/test-python-env"
+      ];
     timerConfig = {
       OnCalendar = "daily";
       Persistent = true;
@@ -552,6 +559,12 @@ in {
     user = "lux";
     group = "users";
     mode = "0700";
+  };
+  # dispatcher machine-local state (questions, notices, sp-outbox); backed up by restic `laptop`.
+  systemd.tmpfiles.settings."10-dispatcher-state"."/home/lux/.local/state/dispatcher".d = {
+    user = "lux";
+    group = "users";
+    mode = "0755";
   };
 
   systemd.services.photos-backup = {
