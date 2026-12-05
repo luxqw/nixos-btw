@@ -643,6 +643,7 @@ in {
           (dispatcherEndpoint "dispatcher-gateway" "/healthz" "the dispatcher gateway is down: voice capture and approval notices do not work")
           (dispatcherEndpoint "dispatcher-legion" "/healthz/legion" "legion is awake but its work core has not answered for over 15 minutes")
           (dispatcherEndpoint "dispatcher-queue" "/healthz/queue" "a voice capture is stuck: queued for over 24 hours, or refused by the core")
+          (dispatcherEndpoint "dispatcher-grant" "/healthz/grant" "the gateway's T3 grant is expiring, expired or rejected: on legion run `dispatcher-t3-login --install`")
         ];
     };
   };
