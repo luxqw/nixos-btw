@@ -16,4 +16,7 @@ in
     # A new secret has no file yet, so `rules` cannot derive its recipients: name them here for `agenix -e` (same as rules).
     "homelab/dispatcher-telegram-api.age".publicKeys = [lux homelab];
     "homelab/dispatcher-karakeep.age".publicKeys = [lux homelab];
+    # life tracking 08 stage 2: the openGym webhook signing secret and read token (the owner makes them after stage 1)
+    "homelab/dispatcher-opengym-webhook.age".publicKeys = [lux homelab];
+    "homelab/dispatcher-opengym-token.age".publicKeys = [lux homelab];
   }

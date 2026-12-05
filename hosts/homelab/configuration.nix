@@ -109,6 +109,7 @@
       "karakeep-workers"
       "navidrome"
       "opencloud"
+      "opengym-api"
       "paperless-consumer"
       "paperless-web"
       "phpfpm-firefly-iii"
@@ -270,6 +271,7 @@ in {
     # <<< p6-deploy:import <<<
     ./dispatcher-telegram.nix # stage 2: the read-only Telegram reader (needs the agenix secret first, see docs/patches/telegram-reader.md in the dispatcher repo)
     ./vpn-digest.nix # 5.3b: daily VPN digest runner (claude -p under user vpn-digest; needs the vpn-digest-*.age secrets)
+    ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
   ];
 
   # 5.3b cutover 2026-11-21: homelab sends the daily VPN digest; the laptop's T3 schedule is paused (kept as a fallback).
