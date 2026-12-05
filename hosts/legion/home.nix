@@ -185,6 +185,12 @@
 
   # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
   # idle and resume commands through `sh`, hence bash.
+  homelab-watch = pkgs.writeShellApplication {
+    name = "homelab-watch";
+    runtimeInputs = with pkgs; [curl coreutils libnotify];
+    text = builtins.readFile ./homelab-watch.sh;
+  };
+
   life-break = pkgs.writeShellApplication {
     name = "life-break";
     runtimeInputs = with pkgs; [python3 swayidle libnotify bash];
@@ -701,6 +707,26 @@ in {
     Timer = {
       OnCalendar = "*-*-* 03:30:00";
       Persistent = true;
+    };
+    Install.WantedBy = ["timers.target"];
+  };
+
+  # Watchdog for homelab (setup-review-v3 ticket 16a): every alert path to the phone runs on homelab, so legion checks
+  # the public gateway URL every 10 minutes and, after 3 failures in a row while legion itself has network, shows one
+  # desktop notification (and one on recovery). Logic and overrides: homelab-watch.sh. State: ~/.local/state/homelab-watch.
+  # Rollback: systemctl --user disable --now homelab-watch.timer
+  systemd.user.services.homelab-watch = {
+    Unit.Description = "Check from legion that homelab answers";
+    Service = {
+      Type = "oneshot";
+      ExecStart = lib.getExe homelab-watch;
+    };
+  };
+  systemd.user.timers.homelab-watch = {
+    Unit.Description = "Check homelab every 10 minutes";
+    Timer = {
+      OnBootSec = "5min";
+      OnUnitActiveSec = "10min";
     };
     Install.WantedBy = ["timers.target"];
   };
