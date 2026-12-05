@@ -7,6 +7,9 @@
 }: let
   domain = "rakhmatullin.dev";
   lan = "eno1";
+  # LAN address of eno1 (DHCP; the router forward and the AdGuard rewrites depend on it) and the `home` WireGuard address.
+  lanIp = "192.168.1.10";
+  wgIp = "10.100.0.1";
   wgPort = 51820;
   publicPort = 8443;
 
@@ -307,13 +310,15 @@ in {
   };
   networking.nftables.enable = true;
   services.resolved.settings.Resolve.DNSStubListener = false;
+  # caddy binds lanIp/wgIp explicitly (see services.caddy); a bind before the address exists must not fail.
+  boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" = 1;
   networking.firewall = {
     trustedInterfaces = [lan "home"];
     allowedUDPPorts = [wgPort];
   };
 
   networking.wireguard.interfaces.home = {
-    ips = ["10.100.0.1/24"];
+    ips = ["${wgIp}/24"];
     listenPort = wgPort;
     privateKeyFile = config.age.secrets.wg-home.path;
     peers = [
@@ -436,6 +441,13 @@ in {
   services.caddy = {
     enable = true;
     environmentFile = config.age.secrets.caddy-auth.path;
+    # Explicit addresses, not the wildcard: tailscaled's local serve/Funnel listeners own 100.68.80.24:443/8443, and with
+    # caddy on *:443/*:8443 whichever started first won the port (2026-12-05: caddy failed EADDRINUSE after a switch).
+    # LAN (lanIp), the `home` WireGuard address (wgIp) and loopback; no tailnet path to caddy exists (tailscale0 is not
+    # trusted, *.rakhmatullin.dev resolves to lanIp). ip_nonlocal_bind (above) lets the bind succeed while an address is
+    # briefly absent (networkd lease renew, wg restart); it also hides a changed DHCP address, so lanIp must stay reserved.
+    # Rollback to the wildcard needs manual steps while tailscaled holds 100.68.80.24:443/8443 (see the D2 rollout plan).
+    globalConfig = "default_bind ${lanIp} ${wgIp} 127.0.0.1";
     virtualHosts =
       {
         "home.${domain}" = proxy ports.homepage;
@@ -501,12 +513,12 @@ in {
         rewrites = [
           {
             domain = "wg.${domain}";
-            answer = "192.168.1.10";
+            answer = lanIp;
             enabled = true;
           }
           {
             domain = "share.${domain}";
-            answer = "192.168.1.10";
+            answer = lanIp;
             enabled = true;
           }
         ];
