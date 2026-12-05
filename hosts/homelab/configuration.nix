@@ -91,7 +91,7 @@
 
   retention = ["--keep-daily 7" "--keep-weekly 4" "--keep-monthly 6"];
 
-  dispatcherBackupUnits = ["backup-vaultwarden" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
+  dispatcherBackupUnits = ["backup-vaultwarden" "postgresqlBackup-opennutrition" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
   dispatcherWatchedUnits =
     [
       "adguardhome"
@@ -110,6 +110,7 @@
       "navidrome"
       "opencloud"
       "opengym-api"
+      "opennutrition"
       "paperless-consumer"
       "paperless-web"
       "phpfpm-firefly-iii"
@@ -270,6 +271,7 @@ in {
     ./dispatcher-1d.nix
     # <<< p6-deploy:import <<<
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
+    ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
   ];
 
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
