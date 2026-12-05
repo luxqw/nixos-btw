@@ -275,6 +275,8 @@ in {
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
   ];
 
+  approvedDeploy.lanAddress = lanIp;
+
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
   # nix daemon; see modules/agent-nix-trust.nix and hosts/legion/agent-switch.nix). Legion trusts
   # this host's store twice: the remote builder (lux@homelab) and the harmonia signature
