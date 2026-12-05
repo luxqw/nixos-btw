@@ -37,6 +37,22 @@
   adminSocketDir = "/run/opengym";
   apiPackage = config.services.opengym.package.opengym-api;
 
+  # Upstream contrib/nix/api.nix (v1.4.6) installs only node_modules, coach and the top-level *.js, but server.js and
+  # permissions.js import ./integrations, ./library, ./oidc, ./trainers and ./sources: the unit dies with
+  # ERR_MODULE_NOT_FOUND. Ship the same directories as upstream's api/Dockerfile. Drop this once a release fixes api.nix.
+  upstreamPkgs = inputs.opengym.packages.${pkgs.stdenv.hostPlatform.system};
+  opengymPkgs =
+    upstreamPkgs
+    // {
+      opengym-api = upstreamPkgs.opengym-api.overrideAttrs (old: {
+        postInstall =
+          (old.postInstall or "")
+          + ''
+            cp -r library oidc integrations trainers sources $out/lib/opengym-api/
+          '';
+      });
+    };
+
   # openGym's sign-in throttle believes CF-Connecting-IP first, then X-Forwarded-For, then X-Real-IP (api/server.js
   # limitAddress). Caddy replaces a client's X-Forwarded-For itself but would pass the other two through.
   proxyApi = extra: ''
@@ -89,6 +105,7 @@ in {
 
       services.opengym = {
         enable = true;
+        package = opengymPkgs;
         inherit apiPort;
         rpId = host;
         origin = "https://${host}";
