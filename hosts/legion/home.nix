@@ -183,14 +183,15 @@
     '';
   };
 
-  # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
-  # idle and resume commands through `sh`, hence bash.
+  # Legion-side homelab watchdog (homelab-watch.sh holds the logic; homelab-watch-test.sh tests it without a build).
   homelab-watch = pkgs.writeShellApplication {
     name = "homelab-watch";
-    runtimeInputs = with pkgs; [curl coreutils libnotify];
+    runtimeInputs = with pkgs; [curl coreutils findutils libnotify];
     text = builtins.readFile ./homelab-watch.sh;
   };
 
+  # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
+  # idle and resume commands through `sh`, hence bash.
   life-break = pkgs.writeShellApplication {
     name = "life-break";
     runtimeInputs = with pkgs; [python3 swayidle libnotify bash];
