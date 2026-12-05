@@ -277,6 +277,8 @@ in {
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
   ];
 
+  approvedDeploy.lanAddress = lanIp;
+
   # 5.3b cutover 2026-11-21: homelab sends the daily VPN digest; the laptop's T3 schedule is paused (kept as a fallback).
   services.vpn-digest.timer.enable = true;
 
