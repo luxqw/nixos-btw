@@ -167,6 +167,16 @@
     '';
   };
 
+  # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
+  # idle and resume commands through `sh`, hence bash.
+  life-break = pkgs.writeShellApplication {
+    name = "life-break";
+    runtimeInputs = with pkgs; [python3 swayidle libnotify bash];
+    text = ''
+      exec python3 ${./life-break.py} "$@"
+    '';
+  };
+
   # Work records <-> Super Productivity <-> T3 threads (sp-sync.mjs holds the logic).
   sp-sync = pkgs.writeShellApplication {
     name = "sp-sync";
@@ -625,6 +635,25 @@ in {
       Environment = ["VOXTYPE_OSD_QML_PATH=${pkgs.voxtype-vulkan.src}/quickshell"];
       Restart = "on-failure";
       RestartSec = 5;
+    };
+    Install.WantedBy = ["graphical-session.target"];
+  };
+
+  # One notification after 55 minutes of continuous activity; 5 idle minutes (ext-idle-notify, which niri serves) start
+  # the count over. `life-break pause` silences it until 04:00. Nothing about activity is logged. Rollback:
+  # systemctl --user stop life-break (until the next login), or revert and switch.
+  systemd.user.services.life-break = {
+    Unit = {
+      Description = "Desk-break nudge";
+      PartOf = ["graphical-session.target"];
+      After = ["graphical-session.target"];
+    };
+    Service = {
+      ExecStart = "${lib.getExe life-break} run";
+      Restart = "on-failure";
+      RestartSec = 5;
+      # SIGTERM to the script only; it stops its swayidle itself, so a stop is not reported as a failure.
+      KillMode = "mixed";
     };
     Install.WantedBy = ["graphical-session.target"];
   };
@@ -1321,6 +1350,7 @@ in {
       restic
       yubikey-manager
       keyhints
+      life-break
       sp-sync
       wtype
       inputs.clin.packages.${system}.default
