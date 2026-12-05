@@ -664,7 +664,9 @@ in {
 
   virtualisation.docker = {
     enable = true;
-    # Weekly: stopped containers, unused networks and unused images older than a week. Volumes stay.
+    # Weekly `docker system prune --all`: stopped containers, unused networks, unused images and the
+    # build cache. until=168h goes by creation time (for an image its build date, not when it was
+    # pulled or last used), so an old image goes as soon as no container uses it. Volumes stay.
     autoPrune = {
       enable = true;
       dates = "weekly";
