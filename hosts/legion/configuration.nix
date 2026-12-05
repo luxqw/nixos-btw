@@ -662,7 +662,15 @@ in {
     emoji = ["Noto Color Emoji"];
   };
 
-  virtualisation.docker.enable = true;
+  virtualisation.docker = {
+    enable = true;
+    # Weekly: stopped containers, unused networks and unused images older than a week. Volumes stay.
+    autoPrune = {
+      enable = true;
+      dates = "weekly";
+      flags = ["--all" "--filter=until=168h"];
+    };
+  };
 
   # The platform profile stays "balanced" otherwise, which caps CPU/GPU power on the Legion.
   programs.gamemode = {
@@ -738,6 +746,12 @@ in {
   };
 
   boot.tmp.cleanOnBoot = true;
+
+  # Without a cap the journal grew to gigabytes.
+  services.journald.settings.Journal = {
+    SystemMaxUse = "1G";
+    MaxRetentionSec = "3month";
+  };
 
   # Free space during a build instead of dying at zero: below 5 GiB free the
   # daemon collects garbage until 15 GiB are free.
