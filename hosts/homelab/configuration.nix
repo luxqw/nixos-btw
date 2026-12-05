@@ -91,7 +91,7 @@
 
   retention = ["--keep-daily 7" "--keep-weekly 4" "--keep-monthly 6"];
 
-  dispatcherBackupUnits = ["backup-vaultwarden" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
+  dispatcherBackupUnits = ["backup-vaultwarden" "postgresqlBackup-opennutrition" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
   dispatcherWatchedUnits =
     [
       "adguardhome"
@@ -110,6 +110,7 @@
       "navidrome"
       "opencloud"
       "opengym-api"
+      "opennutrition"
       "paperless-consumer"
       "paperless-web"
       "phpfpm-firefly-iii"
@@ -272,6 +273,7 @@ in {
     ./dispatcher-telegram.nix # stage 2: the read-only Telegram reader (needs the agenix secret first, see docs/patches/telegram-reader.md in the dispatcher repo)
     ./vpn-digest.nix # 5.3b: daily VPN digest runner (claude -p under user vpn-digest; needs the vpn-digest-*.age secrets)
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
+    ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
   ];
 
   # 5.3b cutover 2026-11-21: homelab sends the daily VPN digest; the laptop's T3 schedule is paused (kept as a fallback).
