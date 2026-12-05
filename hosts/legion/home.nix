@@ -14,6 +14,22 @@
   # ever points at another package.
   dispatcherBrowser = inputs.dispatcher.packages.${pkgs.stdenv.hostPlatform.system}.dispatcher-browser;
   dispatcherWork = assert lib.hasPrefix "dispatcher-browser-" dispatcherBrowser.name; lib.getExe' dispatcherBrowser "work";
+  # Discord 1.0.171 dropped the old moduleUpdater that nixpkgs still relies on
+  # (modules symlinked into ~/.config/discord/<ver>/modules), so it crashes
+  # with "Cannot find module 'discord_desktop_core'". Point it at the store
+  # modules through build_info.json instead. Drop once nixpkgs fixes it.
+  discordFixed = pkgs.discord.override {
+    unwrappedDiscord = pkgs.discord.passthru.unwrappedDiscord.overrideAttrs (old: {
+      postInstall =
+        (old.postInstall or "")
+        + ''
+          bi=$out/opt/Discord/resources/build_info.json
+          ${lib.getExe pkgs.jq} --arg root "$out/opt/Discord/modules" \
+            '. + {localModulesRoot: $root, disableUpdater: true}' "$bi" > "$bi.new"
+          mv "$bi.new" "$bi"
+        '';
+    });
+  };
   # Newer server builds bundle a Vulkan transcriber and musl twins of glibc
   # modules; the musl ones never load on NixOS.
   t3Server = (t3Pkgs.t3code-server-nightly.override {release = t3Release;}).overrideAttrs (old: {
@@ -1308,7 +1324,7 @@ in {
       chromium
       inputs.zen-browser.packages.${system}.default
       telegram-desktop
-      discord
+      discordFixed
       obsidian
       obsidian-plugins
       onlyoffice-desktopeditors
