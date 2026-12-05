@@ -104,6 +104,8 @@ in {
 
   # The database and its owner role of the same name: peer auth over the socket, no password.
   services.postgresql = {
+    # Immich enables it too; stated here so this service does not depend on that.
+    enable = true;
     ensureDatabases = [user];
     ensureUsers = [
       {
@@ -118,9 +120,10 @@ in {
   systemd.services.opennutrition = {
     description = "openNutrition food diary";
     wantedBy = ["multi-user.target"];
-    # postgresql-setup creates the role and the database. No app without the egress rule below.
-    requires = ["postgresql.service" "postgresql-setup.service" "nftables.service"];
-    after = ["network-online.target" "postgresql.service" "postgresql-setup.service" "nftables.service"];
+    # postgresql.target includes postgresql-setup, which creates the role and the database. No app without the egress
+    # rule below.
+    requires = ["postgresql.target" "nftables.service"];
+    after = ["network-online.target" "postgresql.target" "nftables.service"];
     wants = ["network-online.target"];
     inherit environment;
     serviceConfig = {
@@ -158,7 +161,8 @@ in {
 
   # The server fetches URLs that a signed-in user or the admin types (openGym link probes, an Ollama address), and
   # several services on this host take requests without a login. So its user may open TCP to public addresses only
-  # (Open Food Facts), plus DNS; Postgres is the Unix socket. The match is on the opening SYN, so answers on incoming
+  # (Open Food Facts) over IPv4, plus DNS; every new IPv6 TCP connection is refused, since a global v6 address of this
+  # host or of a LAN device is not a private range (Node falls back to IPv4 on the reset); Postgres is the Unix socket. The match is on the opening SYN, so answers on incoming
   # connections (Caddy, Gatus) pass. Consequence: the app's own "body weight from openGym" link cannot reach openGym;
   # the gateway reads openGym directly. `meta skuid` needs the user when the ruleset loads; the build-time check has
   # no such user and checks against root instead (as in opengym.nix).
@@ -172,7 +176,7 @@ in {
         type filter hook output priority filter; policy accept;
         meta skuid "${user}" tcp dport 53 accept
         meta skuid "${user}" tcp flags & (fin | syn | rst | ack) == syn ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } counter reject with tcp reset
-        meta skuid "${user}" tcp flags & (fin | syn | rst | ack) == syn ip6 daddr { ::/128, ::1/128, ::ffff:0:0/96, fc00::/7, fe80::/10 } counter reject with tcp reset
+        meta skuid "${user}" tcp flags & (fin | syn | rst | ack) == syn meta nfproto ipv6 counter reject with tcp reset
       }
     '';
   };
@@ -223,14 +227,18 @@ in {
 
   # Backup: homelab's offsite restic leaves /var/lib/postgresql out, so a consistent nightly dump goes to a path both
   # restic sets carry (local 03:00, offsite 04:30). The module creates the directory (tmpfiles, owner postgres). The
-  # uploads under /var/lib/opennutrition are in both sets already. Restore: stop the app, `createdb -O opennutrition
-  # <name>`, `zstd -dc <dump> | psql <name>`.
+  # uploads under /var/lib/opennutrition are in both sets already. The dump has no CREATE DATABASE (pgdumpOptions
+  # ""), so it restores into any empty database: `sudo -u postgres createdb -O opennutrition <name>`, then
+  # `zstd -dc <dump> | sudo -u postgres psql -v ON_ERROR_STOP=1 -d <name>`; to put it live, stop the app and swap names.
   services.postgresqlBackup = {
     enable = true;
     databases = [user];
     location = dumpDir;
     startAt = "*-*-* 02:30:00";
     compression = "zstd";
+    pgdumpOptions = "";
   };
+  # A night missed while the host was down runs at the next boot.
+  systemd.timers."postgresqlBackup-${user}".timerConfig.Persistent = true;
   systemd.services."postgresqlBackup-${user}".unitConfig.OnFailure = ["notify-telegram@%N.service"];
 }
