@@ -24,7 +24,7 @@
   ...
 }: let
   stage = 1;
-  signupOpen = true;
+  signupOpen = false;
 
   domain = "rakhmatullin.dev"; # as in configuration.nix
   host = "gym.${domain}";
