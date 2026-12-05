@@ -18,6 +18,22 @@
       githubLogin = "luxqw";
       clientSecretFile = config.age.secrets.dispatcher-approval-github.path;
     };
+    # 4.2b: repos whose commits a signed plan may pin (homelab bare repos from 4.3b, and the legion checkouts the agent
+    # names in a plan). Records go to verifierDir (default /var/lib/dispatcher-approved, root 0700).
+    approvedRepos = {
+      dispatcher = {
+        path = "/home/lux/repos/dispatcher.git";
+        legionPaths = ["/home/lux/Documents/projects/dispatcher"];
+      };
+      nixos-btw = {
+        path = "/home/lux/repos/nixos-btw.git";
+        legionPaths = ["/etc/nixos"];
+      };
+      agents = {
+        path = "/home/lux/repos/agents.git";
+        legionPaths = ["/home/lux/.agents"];
+      };
+    };
   };
   # snapshot.enable defaults to true: nightly 02:30, newest 7 kept, OnFailure notify-telegram@
 }
