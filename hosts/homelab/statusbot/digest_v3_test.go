@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -29,15 +28,7 @@ type goldenCase struct {
 		QueueWarn        bool     `json:"queueWarn"`
 		ApprovalsUnknown bool     `json:"approvalsUnknown"`
 		GWDown           bool     `json:"gwDown"`
-		VPNFailed        bool     `json:"vpnFailed"`
 		Homelab          []string `json:"homelab"`
-		VPN              *struct {
-			At    string `json:"at"`
-			Items []struct {
-				Primary   string `json:"primary"`
-				Secondary string `json:"secondary"`
-			} `json:"items"`
-		} `json:"vpn"`
 	} `json:"own"`
 }
 
@@ -48,16 +39,10 @@ func (c goldenCase) input(t *testing.T) digestInput {
 		t.Fatal(err)
 	}
 	in := digestInput{Now: now, Scheduled: c.Scheduled, Approvals: c.Own.Approvals, QueueWarn: c.Own.QueueWarn,
-		ApprovalsUnknown: c.Own.ApprovalsUnknown, GWDown: c.Own.GWDown, VPNFailed: c.Own.VPNFailed, Homelab: c.Own.Homelab}
+		ApprovalsUnknown: c.Own.ApprovalsUnknown, GWDown: c.Own.GWDown, Homelab: c.Own.Homelab}
 	if len(c.Gateway) > 0 {
 		if in.GW, err = parseDigest(c.Gateway); err != nil { // the same decoder the live path uses
 			t.Fatal(err)
-		}
-	}
-	if v := c.Own.VPN; v != nil {
-		in.VPN = &vpnBlock{At: v.At}
-		for _, it := range v.Items {
-			in.VPN.Items = append(in.VPN.Items, v3Item{Primary: it.Primary, Secondary: it.Secondary})
 		}
 	}
 	return in
@@ -188,7 +173,6 @@ func TestMockAShape(t *testing.T) {
 	}
 	for _, w := range []string{
 		`<i><a href="https://app.t3.codes/threads/env-1/th-mia">AI-модель Mia</a> · ⚠️ срок был 18.11, ещё актуально?</i>`,
-		"🛰 <b>VPN: ждёт решения</b> (дайджест 06:48)\n• Смени IP фронтов: Германия 4 (lapa), ВТОРАЯ · ЗАПАС\n",
 		"🤝 <b>Новые обещания</b>\n1. Починить VPN Нику · <i>Nik, 04.11</i>\n",
 		"3. Проверить проблему с флудом · <i>Eg, 18.11</i>\n<blockquote expandable>…ещё 1\n4. Проверить фото/вопрос от Mr Bb · <i>Jenkins, 20.11</i></blockquote>\n",
 		"<blockquote expandable>уже в работе: 1\n5. «Добавить локацию Россия в лапу» → тред «VPN: единый план»</blockquote>",
@@ -199,14 +183,14 @@ func TestMockAShape(t *testing.T) {
 	}
 	// the approved order of the sections
 	prev := -1
-	for _, h := range []string{"📌", "🎓", "🙋", "🛰", "🤝"} {
+	for _, h := range []string{"📌", "🎓", "🙋", "🤝"} {
 		i := strings.Index(text, h+" <b>")
 		if i <= prev {
 			t.Fatalf("%s is out of order:\n%s", h, text)
 		}
 		prev = i
 	}
-	for _, gone := range []string{"всё в порядке", "Без новостей", "нет данных", "не смог прочитать", "Хоумлаб", "Telegram"} {
+	for _, gone := range []string{"всё в порядке", "Без новостей", "нет данных", "не смог прочитать", "Хоумлаб", "Telegram", "🛰"} {
 		if strings.Contains(text, gone) {
 			t.Errorf("mock A has no %q:\n%s", gone, text)
 		}
@@ -231,8 +215,8 @@ func TestEmptyDayAndTheHead(t *testing.T) {
 	}
 	// a source that failed is not «nothing planned»
 	in := cases["empty-day"].input(t)
-	in.VPNFailed = true
-	if text, _ = composeDigest(in); strings.Contains(text, "ничего не запланировано") || !strings.HasSuffix(text, "\n\n⚠️ не смог прочитать: VPN") { // alone: the line is the last block of the message too
+	in.ApprovalsUnknown = true
+	if text, _ = composeDigest(in); strings.Contains(text, "ничего не запланировано") || !strings.HasSuffix(text, "\n\n⚠️ не смог прочитать: решения") { // alone: the line is the last block of the message too
 		t.Fatalf("%q", text)
 	}
 	// the head: a top item, escaped; none leaves no «главное»
@@ -249,14 +233,14 @@ func TestEmptyDayAndTheHead(t *testing.T) {
 func TestFailedSourcesAreOneLineMergedWithStatusbotsOwn(t *testing.T) {
 	text, _ := composeDigest(goldenInputs(t)["failed-source-no-top"].input(t))
 	// the line sits right under the head, before the sections (never next to the keyboard), the as-of note stays last
-	if !strings.HasPrefix(text, "<b>☀️ Вс 22.11</b>\n\n⚠️ не смог прочитать: SP, учёба, VPN\n\n🙋 <b>Ждут тебя</b>") || !strings.HasSuffix(text, "\n\n<i>по состоянию на 08:55</i>") ||
+	if !strings.HasPrefix(text, "<b>☀️ Вс 22.11</b>\n\n⚠️ не смог прочитать: SP, учёба\n\n🙋 <b>Ждут тебя</b>") || !strings.HasSuffix(text, "\n\n<i>по состоянию на 08:55</i>") ||
 		strings.Contains(text, "главное") || strings.Contains(text, "ничего не запланировано") {
 		t.Fatalf("unexpected message:\n%s", text)
 	}
 	in := goldenInputs(t)["failed-source-no-top"].input(t)
-	in.GW.Failed = []string{"SP", "VPN"} // a name the gateway and statusbot both give is said once
+	in.GW.Failed = []string{"SP", "шлюз"} // a name the gateway and statusbot both give is said once
 	in.GWDown, in.ApprovalsUnknown = true, true
-	if text, _ = composeDigest(in); !strings.HasPrefix(text, "<b>☀️ Вс 22.11</b>\n\n⚠️ не смог прочитать: SP, VPN, шлюз, решения\n\n") {
+	if text, _ = composeDigest(in); !strings.HasPrefix(text, "<b>☀️ Вс 22.11</b>\n\n⚠️ не смог прочитать: SP, шлюз, решения\n\n") {
 		t.Fatalf("unexpected message:\n%s", text)
 	}
 }
@@ -305,8 +289,8 @@ func TestApprovalsMakeTheOwnerSectionWhenTheGatewayHasNone(t *testing.T) {
 	}
 	in.Approvals, in.QueueWarn = 2, true
 	text, _ := composeDigest(in)
-	if !strings.Contains(text, "🙋 <b>Ждут тебя</b>\n🔐 ждут решения: 2 · ⚠️ очередь заметок\n\n🛰") || !strings.Contains(text, "🎓 <b>Учёба</b>") {
-		t.Fatalf("🙋 belongs between 🎓 and 🛰:\n%s", text)
+	if !strings.Contains(text, "🙋 <b>Ждут тебя</b>\n🔐 ждут решения: 2 · ⚠️ очередь заметок\n\n🤝") || !strings.Contains(text, "🎓 <b>Учёба</b>") {
+		t.Fatalf("🙋 belongs between 🎓 and 🤝:\n%s", text)
 	}
 	if strings.Index(text, "🙋") < strings.Index(text, "🎓") {
 		t.Fatalf("order:\n%s", text)
@@ -360,22 +344,18 @@ func busyBrief(width int) (digestInput, *gatewayDigest) {
 		gw.Buttons = append(gw.Buttons, digestButton{Label: fmt.Sprintf("%d · В задачу", n), ActionID: fmt.Sprintf("c%011x", n), Row: n, Section: keyPromises},
 			digestButton{Label: "✖", ActionID: fmt.Sprintf("d%011x", n), Row: n, Section: keyPromises})
 	}
-	vpn := &vpnBlock{At: "06:48"}
-	for i := 1; i <= 6; i++ {
-		vpn.Items = append(vpn.Items, v3Item{Primary: long(fmt.Sprintf("vpn-%d", i))})
-	}
-	return digestInput{Now: time.Date(2026, 11, 22, 10, 0, 0, 0, digestLocation()), Scheduled: true, GW: gw, VPN: vpn}, gw
+	return digestInput{Now: time.Date(2026, 11, 22, 10, 0, 0, 0, digestLocation()), Scheduled: true, GW: gw}, gw
 }
 
 // The 4096 limit is Telegram's: the visible text after the tags are removed and the entities decoded. This message is over 4096
 // units as HTML source and under as visible text, so nothing is trimmed and the send guard leaves it alone.
 func TestTheLimitIsCountedOnVisibleTextNotOnTheHTMLSource(t *testing.T) {
-	in, _ := busyBrief(45)
+	in, _ := busyBrief(50)
 	text, _ := composeDigest(in)
 	if utf16Len(text) <= maxMessageChars || visibleLen(text) > maxMessageChars || visibleLen(text) < 3500 {
 		t.Fatalf("the fixture must be over the limit as source (%d) and under it as visible text (%d)", utf16Len(text), visibleLen(text))
 	}
-	for _, p := range []string{"sp_today-8 ", "study-5 ", "owner-9 ", "vpn-6 ", "promises-5 "} {
+	for _, p := range []string{"sp_today-8 ", "study-5 ", "owner-9 ", "promises-5 "} {
 		if !strings.Contains(text, p) {
 			t.Errorf("%q was trimmed from a message that fits", p)
 		}
@@ -398,16 +378,16 @@ func TestOverflowTrimsTheLowestSectionsFirstAndNeverTheHeadersOrTheKeyboard(t *t
 	if n := visibleLen(text); n > maxMessageChars || n < maxMessageChars-400 {
 		t.Fatalf("%d visible units: the message must be trimmed to the limit and no further", n)
 	}
-	for _, h := range []string{"📌 <b>Сегодня</b>", "🎓 <b>Учёба</b>", "🙋 <b>Ждут тебя</b>", "🛰 <b>VPN: ждёт решения</b> (дайджест 06:48)", "🤝 <b>Новые обещания</b>"} {
+	for _, h := range []string{"📌 <b>Сегодня</b>", "🎓 <b>Учёба</b>", "🙋 <b>Ждут тебя</b>", "🤝 <b>Новые обещания</b>"} {
 		if !strings.Contains(text, h) {
 			t.Errorf("header %q was dropped", h)
 		}
 	}
 	count := func(p string) int { return strings.Count(text, p) }
-	if count("promises-") != 5 || count("vpn-") >= count("owner-") || count("owner-") > count("study-") || count("study-") > count("sp_today-") {
-		t.Errorf("items left: sp %d study %d owner %d vpn %d promises %d", count("sp_today-"), count("study-"), count("owner-"), count("vpn-"), count("promises-"))
+	if count("promises-") != 5 || count("owner-") > count("study-") || count("study-") > count("sp_today-") {
+		t.Errorf("items left: sp %d study %d owner %d promises %d", count("sp_today-"), count("study-"), count("owner-"), count("promises-"))
 	}
-	if count("vpn-") == 6 || !strings.Contains(text, "…ещё ") {
+	if count("owner-") >= 9 || !strings.Contains(text, "…ещё ") {
 		t.Errorf("the lowest unprotected section did not give way first, or what was cut is not counted:\n%s", text)
 	}
 	if len(markupRows(t, markup)) != 5 {
@@ -512,7 +492,7 @@ func TestDigestWithAV3GatewayEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected message:\n%s", text)
 	}
 	if strings.Contains(text, "Без новостей") || strings.Contains(text, "нет данных") || strings.Contains(text, "🛰") {
-		t.Fatalf("v3 has no coverage lines and no VPN block without a configured source:\n%s", text)
+		t.Fatalf("v3 has no coverage lines and no VPN block:\n%s", text)
 	}
 	if rows := markupOf(t, send.Form); len(rows) != 4 || len(rows[0]) != 2 {
 		t.Fatalf("keyboard: %+v", rows)
@@ -541,205 +521,17 @@ func TestAV2GatewayAnswerIsStillRenderedAsBefore(t *testing.T) {
 	e.gw.digest = blocksDigest
 	e.gw.notices = `{"notices":[]}`
 	text, _ := e.bot.digestMessageAt(e.bot.clockNow(), true)
-	for _, w := range []string{"☀️ <b>Доброе утро</b> · пт 20 ноября", "📋 Сегодня в SP: 2", "💬 Telegram без ответа: 8", "✅ Без новостей: обещания, решения", "⚠️ нет данных: VPN"} {
+	for _, w := range []string{"☀️ <b>Доброе утро</b> · пт 20 ноября", "📋 Сегодня в SP: 2", "💬 Telegram без ответа: 8", "✅ Без новостей: обещания, решения"} {
 		if !strings.Contains(text, w) {
 			t.Errorf("v2 rendering lacks %q:\n%s", w, text)
 		}
 	}
-}
-
-// ── the VPN source ────────────────────────────────────────────────────────
-
-func vpnEnv(t *testing.T) (*Bot, string) {
-	t.Helper()
-	dir := t.TempDir()
-	return &Bot{cfg: Config{VPNDigestDir: dir}}, dir
-}
-
-func writeVPN(t *testing.T, dir, day, body string) string {
-	t.Helper()
-	d := filepath.Join(dir, day)
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		t.Fatal(err)
+	if strings.Contains(text, "нет данных") {
+		t.Errorf("every source answered, nothing is missing:\n%s", text)
 	}
-	p := filepath.Join(d, vpnOwnerFile)
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 func belgrade(h, m int) time.Time { return time.Date(2026, 11, 22, h, m, 0, 0, digestLocation()) }
-
-func TestVPNOwnerItemsAreReadFromTodaysFile(t *testing.T) {
-	b, dir := vpnEnv(t)
-	p := writeVPN(t, dir, "2026-11-22", `{"version":1,"date":"2026-11-22","items":[
-		{"text":"Смени IP фронтов: Германия 4 (lapa)","why":"упали","since":"2026-11-22"},
-		{"text":"  Проверь   2 узла \n","why":"","since":"2026-11-20"},
-		{"text":"","why":"empty text is skipped"},
-		{"text":"Реши <это> & то","since":"not a date"}]}`)
-	at := time.Date(2026, 11, 22, 5, 48, 0, 0, time.UTC) // 06:48 in Belgrade
-	if err := os.Chtimes(p, at, at); err != nil {
-		t.Fatal(err)
-	}
-	blk, failed := b.vpnOwnerItems(belgrade(10, 0))
-	if failed || blk == nil || blk.At != "06:48" || len(blk.Items) != 3 {
-		t.Fatalf("%+v failed=%v", blk, failed)
-	}
-	if blk.Items[0].Primary != "Смени IP фронтов: Германия 4 (lapa)" || blk.Items[0].Secondary != "" {
-		t.Errorf("an item proposed today has no age: %+v", blk.Items[0])
-	}
-	if blk.Items[1].Primary != "Проверь 2 узла" || blk.Items[1].Secondary != "с 20.11" {
-		t.Errorf("an older item says since when: %+v", blk.Items[1])
-	}
-	if blk.Items[2].Primary != "Реши <это> & то" || blk.Items[2].Secondary != "" {
-		t.Errorf("%+v", blk.Items[2])
-	}
-	// the send time of the digest wins over the file's
-	sent := time.Date(2026, 11, 22, 5, 52, 0, 0, time.UTC)
-	sp := filepath.Join(dir, "2026-11-22", vpnSentFile)
-	if err := os.WriteFile(sp, []byte(`{"message_id":1}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(sp, sent, sent); err != nil {
-		t.Fatal(err)
-	}
-	if blk, _ = b.vpnOwnerItems(belgrade(10, 0)); blk == nil || blk.At != "06:52" {
-		t.Fatalf("%+v", blk)
-	}
-	// and it is drawn escaped, under a title with the time
-	text, _ := composeDigest(digestInput{Now: belgrade(10, 0), Scheduled: true, VPN: blk})
-	if !strings.Contains(text, "🛰 <b>VPN: ждёт решения</b> (дайджест 06:52)\n• Смени IP фронтов: Германия 4 (lapa)\n• Проверь 2 узла\n<i>с 20.11</i>\n• Реши &lt;это&gt; &amp; то") {
-		t.Fatalf("unexpected message:\n%s", text)
-	}
-}
-
-// The deadline is one UTC minute (07:55: 25 min after the summer 09:30 Belgrade run), so daylight saving does not move it.
-func TestVPNMissingFileIsSilentBeforeTheUTCDeadlineAndAFailedSourceAfter(t *testing.T) {
-	b, dir := vpnEnv(t)
-	for _, c := range []struct {
-		h, m   int
-		failed bool
-	}{{0, 10, false}, {6, 45, false}, {7, 54, false}, {7, 55, true}, {10, 0, true}, {23, 59, true}} {
-		at := time.Date(2026, 11, 22, c.h, c.m, 0, 0, time.UTC)
-		blk, failed := b.vpnOwnerItems(at)
-		if blk != nil || failed != c.failed {
-			t.Errorf("%02d:%02d UTC no day directory: block=%v failed=%v, want failed=%v", c.h, c.m, blk, failed, c.failed)
-		}
-	}
-	// summer: the run is 09:30 Belgrade (07:30 UTC), so 09:00 and 09:30 Belgrade (07:00 and 07:30 UTC) are before the deadline
-	for _, loc := range []time.Time{time.Date(2026, 7, 22, 9, 0, 0, 0, digestLocation()), time.Date(2026, 7, 22, 9, 30, 0, 0, digestLocation())} {
-		if blk, failed := b.vpnOwnerItems(loc); blk != nil || failed {
-			t.Errorf("%v: a run that has not started yet is not a failure (block=%v failed=%v)", loc, blk, failed)
-		}
-	}
-	// a configured deadline overrides the default
-	b.cfg.VPNDueUTCMinutes = 8 * 60
-	if _, failed := b.vpnOwnerItems(time.Date(2026, 11, 22, 7, 59, 0, 0, time.UTC)); failed {
-		t.Error("the configured deadline is 08:00 UTC")
-	}
-	if _, failed := b.vpnOwnerItems(time.Date(2026, 11, 22, 8, 0, 0, 0, time.UTC)); !failed {
-		t.Error("the configured deadline is 08:00 UTC")
-	}
-	b.cfg.VPNDueUTCMinutes = 0
-	// the day directory exists (the run started) but the writer has not written the file yet
-	if err := os.MkdirAll(filepath.Join(dir, "2026-11-22"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, failed := b.vpnOwnerItems(belgrade(7, 0)); failed { // 06:00 UTC
-		t.Error("before the deadline a missing file is not a failure")
-	}
-	if _, failed := b.vpnOwnerItems(belgrade(9, 0)); !failed { // 08:00 UTC
-		t.Error("after the deadline a missing file is a failed source")
-	}
-	// yesterday's file is not today's
-	writeVPN(t, dir, "2026-11-21", `{"version":1,"items":[{"text":"вчера"}]}`)
-	if blk, failed := b.vpnOwnerItems(belgrade(10, 0)); blk != nil || !failed {
-		t.Errorf("yesterday's file was read: %+v failed=%v", blk, failed)
-	}
-	// no source configured: nothing, and not a failure
-	if blk, failed := (&Bot{}).vpnOwnerItems(belgrade(10, 0)); blk != nil || failed {
-		t.Errorf("%+v %v", blk, failed)
-	}
-}
-
-func TestVPNNothingWaitingIsNoBlockAndABrokenFileIsAFailedSource(t *testing.T) {
-	b, dir := vpnEnv(t)
-	writeVPN(t, dir, "2026-11-22", `{"version":1,"date":"2026-11-22","items":[]}`)
-	if blk, failed := b.vpnOwnerItems(belgrade(10, 0)); blk != nil || failed {
-		t.Fatalf("an empty list draws nothing and is no failure: %+v %v", blk, failed)
-	}
-	for name, body := range map[string]string{
-		"not json": "<html>", "wrong version": `{"version":2,"items":[]}`, "no version": `{"items":[]}`, "wrong type": `{"version":1,"items":"x"}`,
-		"too big": `{"version":1,"items":[{"text":"` + strings.Repeat("я", vpnFileMax) + `"}]}`,
-	} {
-		writeVPN(t, dir, "2026-11-22", body)
-		if blk, failed := b.vpnOwnerItems(belgrade(10, 0)); blk != nil || !failed {
-			t.Errorf("%s: %+v failed=%v", name, blk, failed)
-		}
-		// the same file before 07:30 is already broken: that is not «not written yet»
-	}
-	// many items, long texts: capped
-	var items []string
-	for i := 0; i < 30; i++ {
-		items = append(items, fmt.Sprintf(`{"text":"%s"}`, strings.Repeat("щ", 400)))
-	}
-	writeVPN(t, dir, "2026-11-22", `{"version":1,"items":[`+strings.Join(items, ",")+`]}`)
-	blk, failed := b.vpnOwnerItems(belgrade(10, 0))
-	if failed || blk == nil || len(blk.Items) != vpnItemMax || runeLen(blk.Items[0].Primary) > vpnItemRunes {
-		t.Fatalf("%v %d", failed, len(blk.Items))
-	}
-}
-
-// The model wrote the directory: a link to a file of the owner's (a secret) must never be read and drawn.
-func TestVPNRefusesSymlinks(t *testing.T) {
-	b, dir := vpnEnv(t)
-	secret := filepath.Join(t.TempDir(), "secret.json")
-	if err := os.WriteFile(secret, []byte(`{"version":1,"items":[{"text":"TOP-SECRET"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "2026-11-22"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(secret, filepath.Join(dir, "2026-11-22", vpnOwnerFile)); err != nil {
-		t.Fatal(err)
-	}
-	if blk, failed := b.vpnOwnerItems(belgrade(10, 0)); blk != nil || !failed {
-		t.Fatalf("a symlinked file was read: %+v failed=%v", blk, failed)
-	}
-	// a symlinked day directory
-	b2, dir2 := vpnEnv(t)
-	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, vpnOwnerFile), []byte(`{"version":1,"items":[{"text":"TOP-SECRET"}]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(other, filepath.Join(dir2, "2026-11-22")); err != nil {
-		t.Fatal(err)
-	}
-	if blk, failed := b2.vpnOwnerItems(belgrade(10, 0)); blk != nil || !failed {
-		t.Fatalf("a symlinked directory was read: %+v failed=%v", blk, failed)
-	}
-}
-
-// The whole path with a source: the digest says «VPN: ждёт решения» and a missing file after 07:30 is a failed source.
-func TestDigestEndToEndWithTheVPNSource(t *testing.T) {
-	e := newDigestEnv(t, true)
-	dir := t.TempDir()
-	e.bot.cfg.VPNDigestDir = dir
-	e.gw.digest = `{"version":3,"top":null,"sections":[],"failed":[],"buttons":[],"text":"","empty":true,"stale":false,"legion_data":"ok"}`
-	e.gw.notices = `{"notices":[]}`
-	now := time.Date(2026, 11, 22, 10, 0, 0, 0, digestLocation())
-	e.bot.clock = func() time.Time { return now }
-	text, _ := e.bot.digestMessageAt(now, true)
-	if !strings.Contains(text, "⚠️ не смог прочитать: VPN") || strings.Contains(text, "ничего не запланировано") {
-		t.Fatalf("a missing file after 07:30:\n%s", text)
-	}
-	writeVPN(t, dir, "2026-11-22", `{"version":1,"items":[{"text":"Проверь 2 узла"}]}`)
-	text, _ = e.bot.digestMessageAt(now, true)
-	if !strings.Contains(text, "🛰 <b>VPN: ждёт решения</b> (дайджест ") || !strings.Contains(text, "\n• Проверь 2 узла") || strings.Contains(text, "не смог прочитать") {
-		t.Fatalf("with the file:\n%s", text)
-	}
-}
 
 // ── review 2: trim scope, keyboard plan, homelab, FIFO ────────────────────
 
@@ -784,20 +576,20 @@ func promiseSection(visible, hidden, note int, width int) v3Section {
 	return s
 }
 
-// Review 2 #1: a collapsed backlog of promises (no buttons) is trimmed like any other `more` before 🙋, 🛰 and 📌 lose a line.
+// Review 2 #1: a collapsed backlog of promises (no buttons) is trimmed like any other `more` before 🙋 and 📌 lose a line.
 func TestACollapsedPromiseBacklogIsTrimmedBeforeTheSectionsAboveIt(t *testing.T) {
 	owner := v3Section{Key: keyOwner, Emoji: "🙋", Title: "Ждут тебя", Order: 40}
 	for i := 1; i <= 5; i++ {
 		owner.Items = append(owner.Items, v3Item{N: i, Primary: fmt.Sprintf("owner-%d шаг", i), Secondary: "Поток · с 21.11"})
 	}
-	gw := &gatewayDigest{Version: 3, V3: []v3Section{owner, promiseSection(5, 45, 0, 60)}, Buttons: promiseRows(5, 0, 0)}
-	in := digestInput{Now: belgrade(10, 0), Scheduled: true, GW: gw, VPN: &vpnBlock{At: "06:48", Items: []v3Item{{Primary: "vpn-1 проверь узел"}}}}
+	gw := &gatewayDigest{Version: 3, V3: []v3Section{owner, promiseSection(5, 45, 0, 65)}, Buttons: promiseRows(5, 0, 0)}
+	in := digestInput{Now: belgrade(10, 0), Scheduled: true, GW: gw}
 	text, markup := composeDigest(in)
 	if visibleLen(text) > maxMessageChars {
 		t.Fatalf("%d units", visibleLen(text))
 	}
-	if n := strings.Count(text, "owner-"); n != 5 || !strings.Contains(text, "vpn-1 проверь узел") {
-		t.Errorf("🙋 (%d of 5 items) or 🛰 lost lines while 40 promises without buttons were still there:\n%s", n, text)
+	if n := strings.Count(text, "owner-"); n != 5 {
+		t.Errorf("🙋 (%d of 5 items) lost lines while 40 promises without buttons were still there:\n%s", n, text)
 	}
 	if n := strings.Count(text, "Обещание "); n < 5 || n >= 50 {
 		t.Errorf("%d promise lines: the five visible ones stay, the collapsed ones give way", n)
@@ -885,31 +677,7 @@ func TestHomelabAlarmsAreTrimmedAfterTheOtherSectionsWithoutButtons(t *testing.T
 	if !strings.Contains(text, "• сбой юнитов: a, b") || !strings.Contains(text, "• Бэкапы: Фото: r1: 3d") {
 		t.Errorf("the 🏠 lines were trimmed while other sections still had items:\n%s", text)
 	}
-	if strings.Contains(text, "sp_today-1 ") && strings.Count(text, "vpn-") > 0 {
-		t.Errorf("🛰 items must be gone before 🏠 loses a line:\n%s", text)
-	}
-}
-
-// Review 2 #4: a FIFO where the file belongs must not hang the read, and the opened descriptor is checked again.
-func TestVPNFifoIsRefusedWithoutBlocking(t *testing.T) {
-	b, dir := vpnEnv(t)
-	if err := os.MkdirAll(filepath.Join(dir, "2026-11-22"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(filepath.Join(dir, "2026-11-22", vpnOwnerFile), 0o644); err != nil {
-		t.Skip("no mkfifo here:", err)
-	}
-	done := make(chan bool, 1)
-	go func() {
-		blk, failed := b.vpnOwnerItems(belgrade(10, 0))
-		done <- blk == nil && failed
-	}()
-	select {
-	case ok := <-done:
-		if !ok {
-			t.Fatal("a FIFO must be a failed source")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("reading a FIFO blocks")
+	if strings.Contains(text, "owner-6 ") {
+		t.Errorf("collapsed items must be gone before 🏠 loses a line:\n%s", text)
 	}
 }

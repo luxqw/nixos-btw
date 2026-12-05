@@ -1,17 +1,7 @@
 {
-  "comment": "MOCK A with one unreadable source (⚠️ sits right under the head, never next to the keyboard); the real 22.11 day of the approved mock A «План дня» (morning-brief-mocks-2026-11-21.html, column A): the gateway's v3 answer and statusbot's own VPN block.",
+  "comment": "MOCK A with one unreadable source (⚠️ sits right under the head, never next to the keyboard); the real 22.11 day of the approved mock A «План дня» (morning-brief-mocks-2026-11-21.html, column A): the gateway's v3 answer.",
   "now": "2026-11-22T10:00:00+01:00",
   "scheduled": true,
-  "own": {
-    "vpn": {
-      "at": "06:48",
-      "items": [
-        {"primary": "Смени IP фронтов: Германия 4 (lapa), ВТОРАЯ · ЗАПАС"},
-        {"primary": "Проверь фронт 0013 ОСНОВНОЙ: сбой systemd и часов"},
-        {"primary": "Проверь 2 узла, лежат с 06:06 МСК"}
-      ]
-    }
-  },
   "gateway": {
     "version": 3,
     "top": {"kind": "sp", "text": "страховка (висит с 17.11)"},

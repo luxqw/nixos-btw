@@ -1465,9 +1465,6 @@ in {
     scrutiny = loopback ports.scrutiny;
     flakeLock = "https://raw.githubusercontent.com/luxqw/nixos-btw/main/flake.lock";
     maxAgeHours = 36;
-    # The morning brief reads <dir>/<date>/owner-items.json of the VPN digest (hosts/homelab/vpn-digest.nix).
-    vpnDigestDir = config.services.vpn-digest.digestDir;
-    vpnDueUtcMinutes = config.services.vpn-digest.dueUtcMinutes;
   };
 
   systemd.services.statusbot = {

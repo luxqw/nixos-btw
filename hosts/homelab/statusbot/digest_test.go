@@ -201,7 +201,7 @@ func TestDigestIsOneMessageWithCategoriesInOrderOwnLinesCoverageAndTheKeyboard(t
 		t.Error("gateway text was not escaped")
 	}
 	// the fixed order: head, the gateway's categories, then statusbot's own, then the closing lines
-	order := []string{"<b>Сводка", "📋", "🎓", "🙋", "💬", "🏠", "✅ Без новостей:", "⚠️ нет данных:"}
+	order := []string{"<b>Сводка", "📋", "🎓", "🙋", "💬", "🏠", "✅ Без новостей:"}
 	prev := -1
 	for _, p := range order {
 		i := lineIndex(text, p)
@@ -210,8 +210,8 @@ func TestDigestIsOneMessageWithCategoriesInOrderOwnLinesCoverageAndTheKeyboard(t
 		}
 		prev = i
 	}
-	// full coverage: the gateway's quiet category, statusbot's quiet approvals; the VPN source does not exist yet
-	if !strings.Contains(text, "✅ Без новостей: обещания, решения") || !strings.HasSuffix(text, "⚠️ нет данных: VPN") {
+	// full coverage: the gateway's quiet category and statusbot's quiet approvals; nothing is missing
+	if !strings.Contains(text, "✅ Без новостей: обещания, решения") || strings.Contains(text, "нет данных") {
 		t.Errorf("the closing lines are wrong:\n%s", text)
 	}
 	if n := utf16Len(text); n > maxMessageChars {
@@ -247,7 +247,7 @@ func TestApprovalsAreACategoryWhenTheyWaitAndMissingWhenTheGatewayCannotBeAsked(
 	}
 	e.gw.notices = "" // the notices route is not there: nothing is known about the approvals
 	text, _ = e.bot.digestMessage()
-	if !strings.Contains(text, "⚠️ нет данных: решения, VPN") {
+	if !strings.Contains(text, "⚠️ нет данных: решения") {
 		t.Errorf("unknown approvals must be named as missing:\n%s", text)
 	}
 }
@@ -344,7 +344,7 @@ func TestTheWholeMessageNeverExceeds4096CharactersAndTrimsTheLowestCategoriesFir
 	}
 	// nothing that must stay was dropped: every header, the essential line, the agents' count, the own lines, the closing lines
 	for _, want := range []string{"Категория 0: 9", "Категория 1: 9", "Категория 2: 9", "Категория 3: 9", "1) Algorithms · Project 1", "🤖 У агентов: 5",
-		"🔐 ждут решения: 1", "очередь заметок", "💾 Бэкапы: ⚠️ Фото", "✅ Без новостей: обещания", "⚠️ нет данных: VPN", "по состоянию на 08:00"} {
+		"🔐 ждут решения: 1", "очередь заметок", "💾 Бэкапы: ⚠️ Фото", "✅ Без новостей: обещания", "по состоянию на 08:00"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the message lacks %q:\n%s", want, text)
 		}
@@ -371,7 +371,7 @@ func TestAnOlderGatewayAnswerIsShownAsItIsBesideTheOwnCategories(t *testing.T) {
 	e.gw.notices = `{"notices":[]}`
 	send := sentDigest(t, e)
 	text := send.Form.Get("text")
-	for _, want := range []string{"Сегодня в SP: 2", "! Pay &lt;rent&gt; &amp; tax", "1) Algorithms", "🏠 Хоумлаб", "✅ Без новостей: решения", "⚠️ нет данных: VPN"} {
+	for _, want := range []string{"Сегодня в SP: 2", "! Pay &lt;rent&gt; &amp; tax", "1) Algorithms", "🏠 Хоумлаб", "✅ Без новостей: решения"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("digest lacks %q:\n%s", want, text)
 		}
@@ -396,7 +396,7 @@ func TestAnEmptyV2DigestStillSaysWhatWasCovered(t *testing.T) {
 	e.gw.notices = `{"notices":[]}`
 	e.gw.digest = `{"text":"","blocks":[],"quiet":["Telegram"],"nodata":["SP","учёба"],"buttons":[],"empty":true,"stale":false,"legion_data":"missing"}`
 	text = sentDigest(t, e).Form.Get("text")
-	if !strings.Contains(text, "✅ Без новостей: Telegram, решения") || !strings.Contains(text, "⚠️ нет данных: SP, учёба, VPN") {
+	if !strings.Contains(text, "✅ Без новостей: Telegram, решения") || !strings.Contains(text, "⚠️ нет данных: SP, учёба") {
 		t.Fatalf("a source that is down is not «без новостей»:\n%s", text)
 	}
 }

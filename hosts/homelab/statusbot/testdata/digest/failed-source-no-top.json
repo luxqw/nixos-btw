@@ -1,8 +1,7 @@
 {
-  "comment": "SP and study could not be read by the gateway, the VPN file is missing after 07:30: one bottom line names all three; no top item, so no «главное»; the stale cache label closes the message; no empty-day line because a source failed.",
+  "comment": "SP and study could not be read by the gateway: one line names both; no top item, so no «главное»; the stale cache label closes the message; no empty-day line because a source failed.",
   "now": "2026-11-22T10:00:00+01:00",
   "scheduled": true,
-  "own": {"vpnFailed": true},
   "gateway": {
     "version": 3,
     "top": null,

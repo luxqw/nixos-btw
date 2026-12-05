@@ -23,7 +23,7 @@ func busyDigest(t *testing.T) string {
 		blocks = append(blocks, map[string]any{"key": key, "header": fmt.Sprintf("🙋 Категория %d: 9", i), "lines": lines,
 			"more": 0, "essential": false, "tail": []string{}})
 	}
-	raw, err := json.Marshal(map[string]any{"text": "", "blocks": blocks, "quiet": []string{"обещания"}, "nodata": []string{},
+	raw, err := json.Marshal(map[string]any{"text": "", "blocks": blocks, "quiet": []string{"обещания"}, "nodata": []string{"Telegram"},
 		"buttons": []any{}, "empty": false, "stale": false, "legion_data": "ok"})
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestTheSendPathNeverCutsABusyDigestThatFitsTelegramsLimit(t *testing.T) {
 	if !utf8.ValidString(got) || utf16Len(got) > maxMessageChars {
 		t.Fatalf("the sent text is invalid UTF-8 or too long (%d units)", utf16Len(got))
 	}
-	for _, want := range []string{"✅ Без новостей: обещания", "⚠️ нет данных: ", ", VPN", "&amp;", "&lt;"} {
+	for _, want := range []string{"✅ Без новостей: обещания", "⚠️ нет данных: Telegram", "&amp;", "&lt;"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the sent text lacks %q", want)
 		}

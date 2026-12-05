@@ -69,13 +69,9 @@
   digestDir = "${vpnRoot}/.scratch/monitoring-automation-2026-11-20/digest";
   bare = "${home}/digest.git";
   lockFile = "/run/lock/vpn-digest.lock";
-  # The timer starts a run at 09:30 Belgrade time all year (owner 28.11: the digest is read around 10:00 and must be ready for
-  # statusbot's 10:00 Belgrade brief): 08:30 UTC in winter, 07:30 UTC in summer. A run takes 3–7 min. statusbot counts a
-  # missing owner-items.json as a failure from dueUtcMinutes (a UTC minute, one value all year): 07:55 UTC, i.e. 25 min after the
-  # summer start, so both the winter brief (09:00 UTC) and the summer brief (08:00 UTC) flag a missing file. Side effect in
-  # winter: an on-demand status between 08:55 and about 09:40 Belgrade may call the file missing before the run has written it.
+  # The timer starts a run at 09:30 Belgrade time all year (owner 28.11: the digest is read around 10:00): 08:30 UTC in winter,
+  # 07:30 UTC in summer. A run takes 3–7 min.
   runLocalTime = "09:30:00";
-  dueUtcMinutes = 7 * 60 + 55;
 
   # sha256 of the ciphertext secrets/wg/servers.age that secrets/homelab/vpn-digest-wg.age was made from (the working-tree file at
   # the time, not HEAD's: servers.age had uncommitted owner changes then). Harmless: it is the hash of an encrypted file.
@@ -676,21 +672,6 @@
   };
 in {
   options.services.vpn-digest = {
-    dueUtcMinutes = lib.mkOption {
-      type = lib.types.int;
-      readOnly = true;
-      default = dueUtcMinutes;
-      description = "Minute of the UTC day (07:55, see runLocalTime) from which statusbot counts a missing owner-items.json as a failed source.";
-    };
-    digestDir = lib.mkOption {
-      type = lib.types.str;
-      readOnly = true;
-      default = digestDir;
-      description = ''
-        Working copy of the digest repo. Each run writes <date>/digest.tg.html and <date>/owner-items.json (UTC date); statusbot reads
-        the owner-items.json of the day for the morning brief (root; files are 0660 group vpn-digest, no secrets in them).
-      '';
-    };
     model = lib.mkOption {
       type = lib.types.str;
       default = "claude-sonnet-5-5";

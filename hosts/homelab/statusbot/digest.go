@@ -1,15 +1,15 @@
 package main
 
 // MORNING BRIEF v3 (spec morning-brief-v3, layout A «План дня»): a gateway that answers with `"version": 3` is drawn by
-// composeDigest (digest_v3.go: head with «главное», sections of items, expandable quotes, one «не смог прочитать» line, 🛰 VPN
-// from vpn.go, a keyboard of at most three buttons per row, the 4096 limit counted on visible text). The v2 description below
+// composeDigest (digest_v3.go: head with «главное», sections of items, expandable quotes, one «не смог прочитать» line,
+// a keyboard of at most three buttons per row, the 4096 limit counted on visible text). The v2 description below
 // is what a v2 or older gateway answer is still drawn as (digestMessageV2), so the deploy order of the gateway and statusbot
 // does not matter; drop it with the next cleanup once the dispatcher bump has landed.
 //
 // The digest with buttons (dispatcher T2.4a, v2). Once a day (statusbot-digest.timer, 10:00) and on /digest,
 // statusbot sends ONE message in a fixed category order, each category with an emoji: the dispatcher gateway's
 // 📋 SP · 🎓 учёба · 🙋 ждут твоего действия · 💬 Telegram без ответа · 🤝 обещания (built by the gateway from its
-// cache of legion, so it works while the laptop sleeps), then statusbot's own 🔐 approvals, 🛰 VPN fleet and 🏠 homelab
+// cache of legion, so it works while the laptop sleeps), then statusbot's own 🔐 approvals and 🏠 homelab
 // and backups, and the inline keyboard the gateway asked for. A category with nothing to say is not drawn: the message
 // closes with «✅ Без новостей: …» naming them, and «⚠️ нет данных: …» naming the sources that could not be read, so
 // the owner always sees the full coverage. /status and /backups keep the long forms.
@@ -442,10 +442,6 @@ func composeDigestV2(head string, blocks []msgBlock, closing []string) string {
 	return join()
 }
 
-// vpnFleetNodata is the 🛰 VPN-fleet category until the VPN digest runs on homelab (migration step 5.3b): there is no
-// source yet, so the closing line says «нет данных: VPN». The day a source exists it becomes a block here.
-const vpnFleetNodata = "VPN"
-
 // digestMessage is the manual digest (/digest, `statusbot print`): HTML text (at most 4096 characters) and the inline
 // keyboard JSON ("" when there is no button).
 func (b *Bot) digestMessage() (string, string) { return b.digestMessageAt(b.clockNow(), false) }
@@ -464,8 +460,6 @@ func (b *Bot) digestMessageAt(now time.Time, scheduled bool) (string, string) {
 	}
 	wrong, stale := b.homelabProblems()
 	in := digestInput{Now: now, Scheduled: scheduled, Homelab: ownProblemLines(wrong, stale)}
-	vpn, vpnFailed := b.vpnOwnerItems(now)
-	in.VPN, in.VPNFailed = vpn, vpnFailed
 	if a == nil {
 		return composeDigest(in)
 	}
@@ -531,7 +525,6 @@ func digestMessageV2(now time.Time, scheduled bool, d *gatewayDigest, approvals 
 	} else if approvals == "" {
 		nodata = append(nodata, "решения")
 	}
-	nodata = append(nodata, vpnFleetNodata)
 	blocks = append(blocks, tailBlocks...)
 	if len(own) > 0 {
 		blocks = append(blocks, msgBlock{header: own[0], lines: own[1:], essential: true})

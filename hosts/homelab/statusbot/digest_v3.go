@@ -3,7 +3,7 @@ package main
 // The morning brief v3 renderer (spec morning-brief-v3, layout A «План дня»; contract: the dispatcher repo's
 // docs/brief-v3-contract.md). The gateway answers `/bot/digest` with `"version": 3`: a head candidate (`top`), sections
 // of items (primary line + dim secondary line, `more` and `note` as expandable quotes), the sources it could not read
-// (`failed`) and every button. statusbot adds its own blocks (🔐 approvals inside 🙋, 🛰 VPN owner items, a 🏠 line only
+// (`failed`) and every button. statusbot adds its own blocks (🔐 approvals inside 🙋, a 🏠 line only
 // when homelab is not fine), joins everything by the contract's order scale and fits it to Telegram's 4096 limit, which is
 // counted on the visible text after entity parsing (UTF-16 units), not on the HTML source.
 //
@@ -38,11 +38,9 @@ const (
 	// Statusbot's own sections on the contract's order scale (gateway: sp_today 10, study 20, questions 30, close_ready 35,
 	// owner 40, promises 60).
 	orderOwner    = 40
-	orderVPN      = 50
 	orderHomelab  = 70
 	keyOwner      = "owner"
 	keyPromises   = "promises"
-	keyVPN        = "vpn"
 	keyHomelab    = "homelab"
 	failedGateway = "шлюз"
 )
@@ -81,8 +79,6 @@ type v3Section struct {
 	Items []v3Item  `json:"items"`
 	More  *v3Expand `json:"more"`
 	Note  *v3Expand `json:"note"`
-	// suffix is plain text after the bold title (🛰 «(дайджест 06:48)»).
-	suffix string
 }
 
 type v3Top struct {
@@ -102,17 +98,8 @@ type digestInput struct {
 	Approvals        int
 	QueueWarn        bool
 	ApprovalsUnknown bool
-	// VPN is the 🛰 block from the day's owner-items.json; VPNFailed names VPN as a source that could not be read.
-	VPN       *vpnBlock
-	VPNFailed bool
 	// Homelab holds what is wrong with homelab and the backups (raw text); empty when all is fine: nothing is drawn.
 	Homelab []string
-}
-
-// vpnBlock is the 🛰 section's content: the digest time and the owner's items.
-type vpnBlock struct {
-	At    string // «06:48», "" when unknown
-	Items []v3Item
 }
 
 // ── text helpers ──────────────────────────────────────────────────────────
@@ -217,9 +204,6 @@ func renderSection(s v3Section) string {
 	title := "<b>" + esc(s.Title) + "</b>"
 	if s.Emoji != "" {
 		title = esc(s.Emoji) + " " + title
-	}
-	if s.suffix != "" {
-		title += " " + esc(s.suffix)
 	}
 	inline := inlineSections[s.Key]
 	lines := []string{title}
@@ -327,24 +311,6 @@ func withApprovals(secs []v3Section, pending int, queueWarn bool) []v3Section {
 		return secs
 	}
 	return insertByOrder(secs, v3Section{Key: keyOwner, Emoji: "🙋", Title: "Ждут тебя", Order: orderOwner, Items: []v3Item{it}})
-}
-
-// vpnSection is the 🛰 block: at most five items, the rest in `more`.
-func vpnSection(v *vpnBlock) (v3Section, bool) {
-	if v == nil || len(v.Items) == 0 {
-		return v3Section{}, false
-	}
-	s := v3Section{Key: keyVPN, Emoji: "🛰", Title: "VPN: ждёт решения", Order: orderVPN}
-	if v.At != "" {
-		s.suffix = "(дайджест " + v.At + ")"
-	}
-	items := v.Items
-	if len(items) > maxVisibleItems {
-		s.More = &v3Expand{Label: fmt.Sprintf("…ещё %d", len(items)-maxVisibleItems), Items: items[maxVisibleItems:]}
-		items = items[:maxVisibleItems]
-	}
-	s.Items = items
-	return s, true
 }
 
 // homelabSection is drawn only when homelab or the backups are not fine.
@@ -525,9 +491,6 @@ func composeDigest(in digestInput) (string, string) {
 	}
 	sort.SliceStable(secs, func(i, j int) bool { return secs[i].Order < secs[j].Order })
 	secs = withApprovals(secs, in.Approvals, in.QueueWarn)
-	if s, ok := vpnSection(in.VPN); ok {
-		secs = insertByOrder(secs, s)
-	}
 	if s, ok := homelabSection(in.Homelab); ok {
 		secs = insertByOrder(secs, s)
 	}
@@ -536,9 +499,6 @@ func composeDigest(in digestInput) (string, string) {
 	}
 	if in.ApprovalsUnknown {
 		failed = append(failed, "решения")
-	}
-	if in.VPNFailed {
-		failed = append(failed, "VPN")
 	}
 	failed = dedupe(failed)
 
