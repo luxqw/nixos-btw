@@ -274,6 +274,7 @@ in {
     ./vpn-digest.nix # 5.3b: daily VPN digest runner (claude -p under user vpn-digest; needs the vpn-digest-*.age secrets)
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
     ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
+    ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
   ];
 
   # 5.3b cutover 2026-11-21: homelab sends the daily VPN digest; the laptop's T3 schedule is paused (kept as a fallback).
