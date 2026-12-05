@@ -45,8 +45,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
-    # TODO(life-tracking 08, stage 3): bump after the umbrella merges life-tracking/spec into dispatcher main
-    # (`nix flake update dispatcher`); stage 3 of hosts/homelab/opengym.nix needs services.dispatcher-gateway.life.
     # Own nixpkgs pin on purpose: fastmcp is broken in this flake's revision.
     dispatcher.url = "git+ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/dispatcher.git?ref=main";
     # openGym server (homelab, hosts/homelab/opengym.nix). The flake lives in contrib/nix of the whole repo; its own

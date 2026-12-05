@@ -1,16 +1,17 @@
 # Life tracking (dispatcher docs/life-tracking-spec.md, ticket 08): the openGym server on homelab and the dispatcher
 # gateway's openGym link. Plan: ~/.agents/handoffs/life-tracking-research/rollout-08.md.
 #
-# `stage` is the rollout switch; raise it one step per deploy, never skip:
+# `stage` is the rollout switch; each stage includes the ones below it. The plan goes from 1 straight to 3 in one
+# deploy (the secrets and the gateway link together); 2 on its own is a fallback, not a required step:
 #   1  openGym up at https://gym.<domain>: LAN and the `home` tunnel only (the WAN forwards only 8443 and Pumpkin;
 #      Caddy also refuses non-private peers), password login for the one-time phone pairing, webhooks to the
 #      gateway's hook only.
 #   2  the two agenix secrets the owner made during stage 1 (the openGym webhook's signing secret, a read token) are
-#      decrypted to /run/agenix. Gate before 3: `test -s` on both files on homelab.
-#   3  the gateway's life tracking with the openGym link, and the Gatus check of /healthz/opengym. Needs the
-#      dispatcher input at a revision with `services.dispatcher-gateway.life` (after the umbrella's dispatcher merge
-#      and input bump) and `programmeStart` set to a Monday.
-# Going back one stage is the same edit in reverse plus a deploy; openGym's data stays in /var/lib/opengym either way.
+#      decrypted to /run/agenix. Needs both .age files committed under secrets/homelab/.
+#   3  the gateway's life tracking with the openGym link, and the Gatus check of /healthz/opengym. Needs what 2 needs,
+#      the dispatcher input at a revision with `services.dispatcher-gateway.life`, and `programmeStart` set to a Monday.
+# Going back is the same edit in reverse (3 -> 1, or 3 -> 2 to keep only the secrets) plus a deploy; openGym's data
+# stays in /var/lib/opengym either way.
 #
 # `signupOpen` is separate from the stages: true only until the owner's profile exists (the first stage 1 deploy), then
 # false and never true again. While true, Caddy asks for the lux password (caddy-auth, as on the other guarded sites)
