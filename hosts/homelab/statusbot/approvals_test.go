@@ -296,8 +296,8 @@ func TestNoticeIsSentOnceWithButtonsAndReported(t *testing.T) {
 		t.Fatalf("bad send: %v", send)
 	}
 	text := send.Get("text")
-	for _, want := range []string{"Deploy &lt;b&gt;now&lt;/b&gt; &amp; more", "item item-7", "class C4", "kind push", "dispatcher", "p6-core",
-		"3 commit(s)", "expires 2026-11-14T14:00:00Z", "<code>0123 4567 89ab cdef</code>"} {
+	for _, want := range []string{"Deploy &lt;b&gt;now&lt;/b&gt; &amp; more", "задача item-7", "класс C4", "вид отправка (push)", "dispatcher", "p6-core",
+		"коммитов: 3", "истекает 2026-11-14T14:00:00Z", "<code>0123 4567 89ab cdef</code>"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
@@ -340,7 +340,7 @@ func TestGrantedEditsToRevokeThenOutcomesRemoveKeyboard(t *testing.T) {
 				t.Fatalf("want one edit, got %d", len(edits))
 			}
 			f := edits[0].Form
-			if f.Get("message_id") != strconv.FormatInt(mid, 10) || !strings.Contains(f.Get("text"), "Granted") {
+			if f.Get("message_id") != strconv.FormatInt(mid, 10) || !strings.Contains(f.Get("text"), "Подтверждено") {
 				t.Errorf("granted edit: %v", f)
 			}
 			rows := markupOf(t, f)
@@ -358,7 +358,7 @@ func TestGrantedEditsToRevokeThenOutcomesRemoveKeyboard(t *testing.T) {
 				t.Fatalf("want two edits, got %d", len(edits))
 			}
 			f = edits[1].Form
-			if !strings.Contains(strings.ToLower(f.Get("text")), outcome) {
+			if !strings.Contains(f.Get("text"), stateHeads[outcome]) {
 				t.Errorf("outcome text lacks %q: %s", outcome, f.Get("text"))
 			}
 			if rows := markupOf(t, f); len(rows) != 0 {
@@ -464,7 +464,7 @@ func TestDenyFromOwnerPostsDecisionAndRemovesKeyboard(t *testing.T) {
 		t.Fatalf("decision: %v", dec)
 	}
 	ans := e.tg.of("answerCallbackQuery")
-	if len(ans) != 1 || ans[0].Form.Get("callback_query_id") != "cb1" || ans[0].Form.Get("text") != "Denied" {
+	if len(ans) != 1 || ans[0].Form.Get("callback_query_id") != "cb1" || ans[0].Form.Get("text") != "Отклонено" {
 		t.Fatalf("answer: %v", ans)
 	}
 	rm := e.tg.of("editMessageReplyMarkup")
@@ -484,7 +484,7 @@ func TestRevokeFromOwnerAfterGrant(t *testing.T) {
 	if len(e.gw.decisions) != 1 || e.gw.decisions[0]["action"] != "revoke" {
 		t.Fatalf("decision: %v", e.gw.decisions)
 	}
-	if got := e.tg.of("answerCallbackQuery")[0].Form.Get("text"); got != "Revoked" {
+	if got := e.tg.of("answerCallbackQuery")[0].Form.Get("text"); got != "Отозвано" {
 		t.Fatalf("answer %q", got)
 	}
 }
@@ -548,7 +548,7 @@ func TestGatewayRefusingTheHashIsIgnored(t *testing.T) {
 	e.gw.decStatus = 409
 	e.gw.decBody = `{"ok":false,"ignored":true,"error":"hash_mismatch","message":"x"}`
 	e.ap.callback(cbq(testOwner, testOwner, mid, "d:"+testID+":"+testHash))
-	if got := e.tg.of("answerCallbackQuery")[0].Form.Get("text"); got != "Ignored" {
+	if got := e.tg.of("answerCallbackQuery")[0].Form.Get("text"); got != "Пропущено" {
 		t.Fatalf("answer %q", got)
 	}
 	if len(e.tg.of("editMessageReplyMarkup")) != 0 {
@@ -563,7 +563,7 @@ func TestGatewayDownOnDecisionKeepsTheButtonAndAnswers(t *testing.T) {
 	e.gw.setDown(true)
 	e.ap.callback(cbq(testOwner, testOwner, mid, "d:"+testID+":"+testHash))
 	ans := e.tg.of("answerCallbackQuery")
-	if len(ans) != 1 || !strings.Contains(ans[0].Form.Get("text"), "try again") {
+	if len(ans) != 1 || !strings.Contains(ans[0].Form.Get("text"), "попробуй ещё раз") {
 		t.Fatalf("answer: %v", ans)
 	}
 	if len(e.tg.of("editMessageReplyMarkup")) != 0 {

@@ -433,25 +433,25 @@ func noticeMarkup(n notice) string {
 	case "pending":
 		row := []button{}
 		if u, err := url.Parse(n.URL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
-			row = append(row, button{Text: "Open", URL: n.URL})
+			row = append(row, button{Text: "Открыть", URL: n.URL})
 		}
-		row = append(row, button{Text: "Deny", CallbackData: "d:" + n.ID + ":" + n.Hash16})
+		row = append(row, button{Text: "Отклонить", CallbackData: "d:" + n.ID + ":" + n.Hash16})
 		return keyboard(row)
 	case "granted":
-		return keyboard([]button{{Text: "Revoke", CallbackData: "r:" + n.ID + ":" + n.Hash16}})
+		return keyboard([]button{{Text: "Отозвать", CallbackData: "r:" + n.ID + ":" + n.Hash16}})
 	default:
 		return keyboard()
 	}
 }
 
 var stateHeads = map[string]string{
-	"pending":   "🔐 <b>Approval needed</b>",
-	"granted":   "✅ <b>Granted</b>",
-	"used":      "✔️ <b>Used</b>",
-	"denied":    "🚫 <b>Denied</b>",
-	"revoked":   "↩️ <b>Revoked</b>",
-	"expired":   "⌛ <b>Expired</b>",
-	"cancelled": "🗑 <b>Cancelled</b>",
+	"pending":   "🔐 <b>Нужно согласование</b>",
+	"granted":   "✅ <b>Подтверждено</b>",
+	"used":      "✔️ <b>Использовано</b>",
+	"denied":    "🚫 <b>Отклонено</b>",
+	"revoked":   "↩️ <b>Отозвано</b>",
+	"expired":   "⌛ <b>Истекло</b>",
+	"cancelled": "🗑 <b>Отменено</b>",
 }
 
 func noticeText(n notice) string {
@@ -462,24 +462,35 @@ func noticeText(n notice) string {
 		fmt.Fprintf(&s, " (%s)", e(via))
 	}
 	fmt.Fprintf(&s, "\n<b>%s</b>\n", e(n.Title))
-	fmt.Fprintf(&s, "item %s · class %s\n", e(n.ItemID), e(n.Class))
-	kind := "kind " + e(n.Kind)
+	fmt.Fprintf(&s, "задача %s · класс %s\n", e(n.ItemID), e(n.Class))
+	kind := "вид " + e(kindRU(n.Kind))
 	if p := n.Push; p != nil {
 		kind += fmt.Sprintf(" · %s · %s", e(p.Repo), e(p.Branch))
 		if p.Count != nil {
-			kind += fmt.Sprintf(" · %s commit(s)", e(fmt.Sprint(p.Count)))
+			kind += fmt.Sprintf(" · коммитов: %s", e(fmt.Sprint(p.Count)))
 		}
 	}
 	s.WriteString(kind + "\n")
 	if n.ExpiresAt != "" {
-		fmt.Fprintf(&s, "expires %s\n", e(n.ExpiresAt))
+		fmt.Fprintf(&s, "истекает %s\n", e(n.ExpiresAt))
 	}
 	short := n.ShortHash
 	if short == "" {
 		short = groups4(n.Hash16)
 	}
-	fmt.Fprintf(&s, "hash <code>%s</code>", e(short))
+	fmt.Fprintf(&s, "хеш <code>%s</code>", e(short))
 	return s.String()
+}
+
+// kindRU names an approval kind for the owner; an unknown kind is shown as it came.
+func kindRU(k string) string {
+	switch k {
+	case "plan":
+		return "план"
+	case "push":
+		return "отправка (push)"
+	}
+	return k
 }
 
 func groups4(h string) string {
@@ -571,7 +582,7 @@ func (a *approver) decide(cq callbackQuery) string {
 	}
 	parts := strings.Split(cq.Data, ":")
 	if len(parts) != 3 || (parts[0] != "d" && parts[0] != "r") || !idRe.MatchString(parts[1]) || !hashRe.MatchString(parts[2]) {
-		return "Ignored"
+		return "Пропущено"
 	}
 	action, want := "deny", "pending"
 	if parts[0] == "r" {
@@ -580,15 +591,15 @@ func (a *approver) decide(cq callbackQuery) string {
 	id, h16 := parts[1], parts[2]
 	t, ok := a.get(id)
 	if !ok || t.MessageID != cq.Message.MessageID || t.Hash16 != h16 {
-		return "Ignored"
+		return "Пропущено"
 	}
 	if t.State != want {
-		return "Already decided"
+		return "Уже решено"
 	}
 	code, raw, err := a.gateway("POST", "/bot/decision", map[string]string{"id": id, "action": action, "hash16": h16})
 	if err != nil || code >= 500 {
 		log.Printf("approvals: decision %s %s: %v (HTTP %d)", action, id, err, code)
-		return "Not done: the gateway or legion is unreachable, try again"
+		return "Не выполнено: шлюз или legion недоступны, попробуй ещё раз"
 	}
 	var res struct {
 		OK      bool   `json:"ok"`
@@ -607,13 +618,13 @@ func (a *approver) decide(cq callbackQuery) string {
 			log.Print(err)
 		}
 		if action == "deny" {
-			return "Denied"
+			return "Отклонено"
 		}
-		return "Revoked"
+		return "Отозвано"
 	case res.Ignored:
-		return "Ignored"
+		return "Пропущено"
 	default:
-		return "Not done: " + shortCode(res.Error)
+		return "Не выполнено: " + shortCode(res.Error)
 	}
 }
 
