@@ -272,6 +272,7 @@ in {
     # <<< p6-deploy:import <<<
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
     ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
+    ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
   ];
 
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
