@@ -19,4 +19,6 @@ in
     # life tracking 08 stage 2: the openGym webhook signing secret and read token (the owner makes them after stage 1)
     "homelab/dispatcher-opengym-webhook.age".publicKeys = [lux homelab];
     "homelab/dispatcher-opengym-token.age".publicKeys = [lux homelab];
+    # life tracking 10 stage 2: the gateway's openNutrition read token (the owner makes it in the app after stage 1)
+    "homelab/dispatcher-opennutrition-token.age".publicKeys = [lux homelab];
   }
