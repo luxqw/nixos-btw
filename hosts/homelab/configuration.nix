@@ -1685,5 +1685,6 @@ in {
 
   system.stateVersion = "26.11";
 
-  system.checks = [statusbotContract];
+  # statusbot reads the input's golden /bot answers, and the input's own bot-golden check proves they match its code.
+  system.checks = [statusbotContract inputs.dispatcher.checks.${pkgs.stdenv.hostPlatform.system}.bot-golden];
 }

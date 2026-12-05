@@ -138,8 +138,10 @@ func contractDigest(t *testing.T, body []byte, m rawObj) {
 	if d.Stale && (d.AsOfLabel == "" || d.AsOfLabel != rawStr(m, "as_of_label")) {
 		t.Errorf("as_of_label %q (raw %q)", d.AsOfLabel, rawStr(m, "as_of_label"))
 	}
-	if len(d.Failed) != len(m["failed"].([]any)) {
-		t.Errorf("failed: %d decoded of %d", len(d.Failed), len(m["failed"].([]any)))
+	if rawFailed, ok := m["failed"].([]any); !ok {
+		t.Errorf("key \"failed\" is missing or not a list")
+	} else if len(d.Failed) != len(rawFailed) {
+		t.Errorf("failed: %d decoded of %d", len(d.Failed), len(rawFailed))
 	}
 	if top, ok := m["top"].(rawObj); ok {
 		if d.Top == nil || d.Top.Text == "" || d.Top.Text != rawStr(top, "text") || d.Top.Kind != rawStr(top, "kind") {
