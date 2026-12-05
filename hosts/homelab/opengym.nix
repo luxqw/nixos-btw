@@ -24,7 +24,7 @@
   inputs,
   ...
 }: let
-  stage = 1;
+  stage = 3;
   signupOpen = false;
 
   domain = "rakhmatullin.dev"; # as in configuration.nix
@@ -65,7 +65,7 @@
   '';
 
   # Stage 3. The first day of programme week 1 (YYYY-MM-DD), a Monday: programme weeks run Monday to Sunday.
-  programmeStart = null;
+  programmeStart = "2026-12-07";
   # Stage 3. Routine names exactly as in the imported plan (a new import changes every routine id, not the names).
   strengthRoutines = ["Верх A" "Низ A" "Верх B" "Низ B"];
   shortRoutines = ["Шея и осанка 1" "Шея и осанка 2" "Шея и осанка 3"];
