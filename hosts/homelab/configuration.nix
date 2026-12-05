@@ -132,6 +132,14 @@
     vendorHash = null;
   };
 
+  # The contract check: the same sources, but its go test reads the dispatcher input's golden /bot answers
+  # (contract_test.go). It lives in system.checks, so a lock bump that breaks the contract fails the system build, while
+  # the statusbot binary above never references the input and does not rebuild or restart on a dispatcher bump.
+  statusbotContract = statusbot.overrideAttrs (old: {
+    pname = "statusbot-contract";
+    preCheck = (old.preCheck or "") + "export DISPATCHER_GOLDEN_DIR=${inputs.dispatcher}/tests/golden/bot\n";
+  });
+
   pumpkin = {
     port = 41565;
     hostAddress = "10.233.1.1";
@@ -1676,4 +1684,6 @@ in {
   };
 
   system.stateVersion = "26.11";
+
+  system.checks = [statusbotContract];
 }
