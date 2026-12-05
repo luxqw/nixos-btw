@@ -28,9 +28,10 @@
       db=${home}/.t3/userdata/statev2.sqlite
       now=$(date +%s)
       today=$(date +%F)
-      n_codex=0 n_wt=0 n_br=0 n_tag=0 n_tr=0 n_skip=0 n_snap=0
+      n_codex=0 n_wt=0 n_br=0 n_tag=0 n_tr=0 n_skip=0
 
-      run() { if [ "$dry" = 1 ]; then echo "dry-run: $*"; else "$@"; fi; }
+      exec 3>&1 # dry-run lines stay visible where a caller discards the command's own output
+      run() { if [ "$dry" = 1 ]; then echo "dry-run: $*" >&3; else "$@"; fi; }
 
       # 1. nix store GC. Never -d: system generations stay.
       avail_before=$(df -B1 --output=avail ${home} | tail -n 1 | tr -d ' ')
@@ -150,6 +151,8 @@
         if git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then tag="$tag-$(date +%H%M%S)"; fi
         run git -C "$repo" tag "$tag" "refs/heads/$1"
       }
+      # $1 is a whole line of $2. No pipe: under pipefail, grep -q closing it early reads as "not found".
+      listed() { [[ $'\n'$2$'\n' == *$'\n'"$1"$'\n'* ]]; }
       t3_open() { # one column of the open T3 threads
         sqlite3 -readonly "$db" "select json_extract(payload_json,'\$.$1') from orchestration_v2_projection_threads where archived_at is null and deleted_at is null and json_extract(payload_json,'\$.settledAt') is null and json_extract(payload_json,'\$.$1') is not null" 2>/dev/null
       }
@@ -190,7 +193,7 @@
                     case $branch in main | master | "$mainbranch") ;; *)
                       if merged "$branch" \
                         && wt_clean "$path" \
-                        && ! printf '%s\n' "$open_links" | grep -qxF "$path" \
+                        && ! listed "$path" "$open_links" \
                         && old_enough "$branch"; then
                         skip=0
                       fi ;;
@@ -223,7 +226,7 @@
               if (b != "" && !p) print b }')
           while IFS= read -r b; do
             case $b in "" | main | master | "$mainbranch") continue ;; esac
-            if printf '%s\n' "$wt_branches" "$open_branches" | grep -qxF -- "$b"; then continue; fi
+            if listed "$b" "$wt_branches" || listed "$b" "$open_branches"; then continue; fi
             if ! old_enough "$b" || ! merged "$b"; then continue; fi
             if ! archive_tag "$b"; then
               echo "branch $b: tag failed, kept"
@@ -266,31 +269,6 @@
       done
       [ "$dry" = 1 ] || find ${home}/.codex/sessions -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
-      # 5. registry snapshots of an older schema version. `work snapshot` prunes only the current one and
-      # keeps older ones as rollback anchors: drop them after 14 days, once the current version has 7.
-      snapdir=''${CLEANUP_SNAPSHOTS:-${home}/.local/share/dispatcher/snapshots}
-      if [ -d "$snapdir" ]; then
-        schema_of() {
-          local v=''${1##*-v}
-          v=''${v%.sqlite}
-          case $v in "" | *[!0-9]*) return 1 ;; esac
-          echo "$v"
-        }
-        current=0
-        while IFS= read -r f; do
-          v=$(schema_of "$f") || continue
-          [ "$v" -le "$current" ] || current=$v
-        done < <(find "$snapdir" -maxdepth 1 -type f -name 'work-*-v*.sqlite')
-        if [ "$(find "$snapdir" -maxdepth 1 -type f -name "work-*-v$current.sqlite" | wc -l)" -ge 7 ]; then
-          while IFS= read -r f; do
-            v=$(schema_of "$f") || continue
-            [ "$v" -lt "$current" ] || continue
-            run rm -f -- "$f" || continue
-            n_snap=$((n_snap + 1))
-          done < <(find "$snapdir" -maxdepth 1 -type f -name 'work-*-v*.sqlite' -mtime +14 | sort)
-        fi
-      fi
-
       avail_after=$(df -B1 --output=avail ${home} | tail -n 1 | tr -d ' ')
       freed_mb=$(((avail_after - avail_before) / 1048576))
 
@@ -315,7 +293,7 @@
         if [ "$mode" = low ]; then echo "$now $avail_before $avail_after" >"$state/agent-cleanup-low.state"; fi
       fi
 
-      echo "agent-cleanup: mode=$mode dry=$dry freed_mb=$freed_mb codex_tmp=$n_codex worktrees_removed=$n_wt worktrees_kept=$n_skip branches_deleted=$n_br archive_tags_deleted=$n_tag transcripts_deleted=$n_tr snapshots_deleted=$n_snap top_growers: $growers"
+      echo "agent-cleanup: mode=$mode dry=$dry freed_mb=$freed_mb codex_tmp=$n_codex worktrees_removed=$n_wt worktrees_kept=$n_skip branches_deleted=$n_br archive_tags_deleted=$n_tag transcripts_deleted=$n_tr top_growers: $growers"
     '';
   };
 
