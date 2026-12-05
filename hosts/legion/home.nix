@@ -721,6 +721,28 @@ in {
     Install.WantedBy = ["timers.target"];
   };
 
+  # Daily local snapshot of the vpn root agent materials into vpn-root-history.git (no remote). Files the secret
+  # scan hits are left out and named in the journal. Rollback: systemctl --user disable --now root-snapshot.timer
+  systemd.user.services.root-snapshot = {
+    Unit.Description = "Snapshot the vpn root agent materials into local history";
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.bash}/bin/bash /home/lux/Documents/projects/vpn/_local/tools/root-snapshot/root-snapshot.sh";
+      Environment = ["PATH=/etc/profiles/per-user/lux/bin:/run/current-system/sw/bin"];
+      TimeoutStartSec = "10min";
+      Nice = 10;
+    };
+  };
+  systemd.user.timers.root-snapshot = {
+    Unit.Description = "Daily snapshot of the vpn root agent materials";
+    Timer = {
+      OnCalendar = "daily";
+      Persistent = true;
+      RandomizedDelaySec = "15min";
+    };
+    Install.WantedBy = ["timers.target"];
+  };
+
   # Study stream (dispatcher): collectors through the agent browser, the Outlook calendar, Super Productivity sync and
   # the stale-source notice. Every unit exits 0 when there is nothing to do (no recipe, no calendar link, no items).
   # Rollback: systemctl --user disable --now study-collect.timer study-ics-pull.timer study-sync.timer study-check-stale.timer
