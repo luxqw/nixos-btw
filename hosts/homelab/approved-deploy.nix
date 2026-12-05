@@ -279,7 +279,7 @@ in {
       description = "Run records kept in runs/.";
     };
     timeouts = {
-      runSec = seconds 3600 "The whole run (TimeoutStartSec). The build is cut so that switch, probes and rollback still fit.";
+      runSec = seconds 7200 "The whole run (TimeoutStartSec). The build is cut so that switch, probes and rollback still fit.";
       checkSec = seconds 60 "The approval verifier.";
       importSec = seconds 300 "Reading one commit from a bare repository.";
       evalSec = seconds 1200 "Evaluation (a fresh cache: it fetches the public inputs every run).";
