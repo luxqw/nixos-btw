@@ -109,6 +109,7 @@
       "karakeep-workers"
       "navidrome"
       "opencloud"
+      "opengym-api"
       "paperless-consumer"
       "paperless-web"
       "phpfpm-firefly-iii"
@@ -268,6 +269,7 @@ in {
     # >>> p6-deploy:import >>>
     ./dispatcher-1d.nix
     # <<< p6-deploy:import <<<
+    ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
   ];
 
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
