@@ -639,14 +639,17 @@ in {
     Install.WantedBy = ["graphical-session.target"];
   };
 
-  # One notification after 55 minutes of continuous activity; 5 idle minutes (ext-idle-notify, which niri serves) start
-  # the count over. `life-break pause` silences it until 04:00. Nothing about activity is logged. Rollback:
-  # systemctl --user stop life-break (until the next login), or revert and switch.
+  # One notification after 55 minutes of continuous activity (ext-idle-notify, which niri serves): 1 idle minute stops
+  # the count, 5 start it over. `life-break pause` silences it until 04:00, at least 4 hours. Nothing about activity is
+  # logged. Rollback: systemctl --user stop life-break (until the next login), or revert and switch.
   systemd.user.services.life-break = {
     Unit = {
       Description = "Desk-break nudge";
       PartOf = ["graphical-session.target"];
       After = ["graphical-session.target"];
+      # A swayidle that keeps failing ends as `failed` instead of restarting forever.
+      StartLimitIntervalSec = 300;
+      StartLimitBurst = 5;
     };
     Service = {
       ExecStart = "${lib.getExe life-break} run";
