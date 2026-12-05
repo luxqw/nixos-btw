@@ -9,8 +9,8 @@
 #   write    vpn-digest-write     `claude -p`, the only step the model sees. It cannot read /run/agenix or ~/.ssh, has only its own
 #                                 CLAUDE_CODE_OAUTH_TOKEN, tools Read/Write/Edit plus bin/check-tg.sh, and bin/, sql/, tools/, .git
 #                                 and WRITER.md are read-only for it (the send step runs them with the fleet key). It writes
-#                                 digest.tg.html and owner-items.json (the open «Предложения» as data, for the owner's 10:00
-#                                 morning brief in statusbot); the script validates the json and drops a broken file.
+#                                 digest.tg.html and owner-items.json (the open «Предложения» as data; WRITER.md step 3 reads the
+#                                 previous day's file, statusbot no longer does); the script validates the json and drops a broken file.
 #   send     vpn-digest-send      with the ssh key: bin/send-once.sh, the runs.log line, commit + push of the digest repo.
 # The dry run (vpn-digest-dryrun.service) is collect + write into <digest>/dryrun/<date> (gitignored): nothing is sent or pushed.
 # Every step has OnFailure=notify-telegram; so does the setup unit. The orchestrator notifies by itself when it fails for its own

@@ -680,4 +680,7 @@ func TestHomelabAlarmsAreTrimmedAfterTheOtherSectionsWithoutButtons(t *testing.T
 	if strings.Contains(text, "owner-6 ") {
 		t.Errorf("collapsed items must be gone before 🏠 loses a line:\n%s", text)
 	}
+	if !strings.Contains(text, "<i>…ещё 5</i>") {
+		t.Errorf("a trimmed visible item must turn into the «…ещё N» count:\n%s", text)
+	}
 }
