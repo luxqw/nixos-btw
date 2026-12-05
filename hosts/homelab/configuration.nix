@@ -1173,6 +1173,9 @@ in {
         enable = true;
         package = inputs.pumpkin.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (old: {
           meta = old.meta // {mainProgram = "pumpkin";};
+          # zstd-sys probes pkg-config for libzstd with the 2026-12 nixpkgs.
+          nativeBuildInputs = (old.nativeBuildInputs or []) ++ [pkgs.pkg-config];
+          buildInputs = (old.buildInputs or []) ++ [pkgs.zstd];
         });
         whitelist.entries = [
           {
