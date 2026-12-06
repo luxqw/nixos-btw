@@ -275,6 +275,7 @@ in {
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
     ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
+    ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
   ];
 
   approvedDeploy.lanAddress = lanIp;
