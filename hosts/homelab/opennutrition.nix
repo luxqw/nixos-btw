@@ -29,8 +29,8 @@
   pkgs,
   ...
 }: let
-  stage = 1;
-  signupOpen = true;
+  stage = 2;
+  signupOpen = false;
 
   # The openGym origin is the one other site the app talks to (INTEGRATION_ORIGINS), and the domain comes from it.
   gymOrigin = config.services.opengym.origin;
