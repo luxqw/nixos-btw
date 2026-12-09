@@ -44,9 +44,18 @@ const TAG_WAITING = "waiting-on-me";
 const TAG_ACTIVE = "in-progress";
 const TAG_PARTIAL = "partial";
 const OUR_TAGS = [TAG_WAITING, TAG_ACTIVE, TAG_PARTIAL];
-const STATES = ["active", "waiting-owner", "partially-applied", "done"];
+// Every state word a record's line 3 may carry: the legacy vocabulary (active, waiting-owner, partially-applied,
+// done) plus the registry's own state names (dispatcher db.OPEN_STATES + db.CLOSED_STATES, headers.V2_STATE_WORDS).
+export const STATES = ["active", "waiting-owner", "partially-applied", "done", "proposed", "blocked", "failed", "cancelled"];
+// Closed words: the record's SP task is closed like for "done" (dispatcher db.CLOSED_STATES).
+export const CLOSED = new Set(["done", "cancelled"]);
+// Record words that wait on the owner when the registry gives no answer (headers.state_line writes proposed and
+// failed items as "waiting-owner (...)").
+const WAITING_WORDS = new Set(["waiting-owner", "proposed", "failed"]);
 // Line 3: the state word, then nothing, or whitespace / "(" / a dash or colon and free text.
-const STATE_LINE = /^Work state:\s*(active|waiting-owner|partially-applied|done)(?=$|[\s(\-\u2013\u2014:,;.])\s*(.*)$/;
+export const STATE_LINE = new RegExp(`^Work state:\\s*(${STATES.join("|")})(?=$|[\\s(\\-\\u2013\\u2014:,;.])\\s*(.*)$`);
+// The dispatcher CLI: SP_SYNC_WORK (pinned by the home.nix wrapper), else `work` on PATH.
+const WORK_BIN = process.env.SP_SYNC_WORK || "work";
 const NOTES_BEGIN = "<!-- sp-sync:begin -->";
 const NOTES_END = "<!-- sp-sync:end -->";
 
@@ -67,7 +76,7 @@ const today = () => {
 
 // ---------- records ----------
 
-function parseLine3(line) {
+export function parseLine3(line) {
   const m = STATE_LINE.exec((line ?? "").replace(/\r$/, ""));
   if (!m) return null;
   let note = m[2].trim();
@@ -102,9 +111,24 @@ export function parseRecord(file, text) {
     note: m.note,
     title: spTitle || (titleLine ? titleLine.slice(2).trim() : path.basename(file, ".md")),
     thread: threadLine ? parseThread(threadLine.slice(7)) : null,
+    itemId: headerItemId(head),
     next: nextAction(lines, head, m.note),
     mtime: fs.statSync(file).mtimeMs,
   };
+}
+
+// The registry item a record names in its header (first 14 lines): `Registry item:`, `Registry:`, `Item:` or
+// `Work item:` (optionally in bold), then the id; backticks and trailing punctuation are dropped
+// (`Registry item: cherpalo-2026-12-05. Parent: ...` -> cherpalo-2026-12-05).
+const ITEM_HEADER = /^\**(?:Registry item|Registry|Item|Work item)\**:\**\s*(.*)$/;
+export function headerItemId(head) {
+  for (const l of head) {
+    const m = ITEM_HEADER.exec(l.replace(/\r$/, ""));
+    if (!m) continue;
+    const id = m[1].replace(/`/g, " ").trim().split(/\s+/)[0]?.replace(/^[(\[]+/, "").replace(/[.,;:)\]]+$/, "");
+    if (id) return id;
+  }
+  return null;
 }
 
 function parseThread(raw) {
@@ -133,6 +157,100 @@ function nextAction(lines, head, note) {
 
 function ownerIsNext(rec) {
   return /\bowner\b/i.test(rec.next);
+}
+
+// The dispatcher owner queue's rule (owner_queue._items + brief_text.owner_step): an open item waits on the owner when
+// it is proposed, is waiting-owner, has next_owner "owner", or its next_action has a segment starting `owner:`.
+const OWNER_SEGMENT_RE = /(?:^|[;\n])\s*owner\s*:\s*([^;\n]*)/i;
+export function itemWaitsOnOwner(item) {
+  if (CLOSED.has(item.state)) return false;
+  if (item.state === "proposed" || item.state === "waiting-owner") return true;
+  return item.next_owner === "owner" || OWNER_SEGMENT_RE.test(String(item.next_action ?? ""));
+}
+
+// The SP tags (by name) a record's task should carry. `item` is the record's registry item (see loadRegistry), or
+// undefined when the record has none: then the record alone decides, as before (Next names the owner).
+// With an item, "waiting-on-me" comes from the registry only (itemWaitsOnOwner).
+export function desiredTagNames(rec, item) {
+  if (CLOSED.has(rec.state)) return [];
+  if (item) {
+    const open = !CLOSED.has(item.state);
+    if (itemWaitsOnOwner(item)) return [TAG_WAITING];
+    if (rec.state === "partially-applied" || (open && item.live_partial)) return [TAG_PARTIAL];
+    return [TAG_ACTIVE];
+  }
+  if (WAITING_WORDS.has(rec.state)) return [TAG_WAITING];
+  if (rec.state === "partially-applied") return [TAG_PARTIAL];
+  return [ownerIsNext(rec) ? TAG_WAITING : TAG_ACTIVE];
+}
+
+// ---------- registry ----------
+
+// The dispatcher registry, read-only: `work list --all --json --no-sync` (every item, no T3 mirror sync).
+// Returns {byId, byPath} or null when it cannot be read (no binary, non-zero exit, timeout, bad JSON, no items): the
+// caller then creates no tasks, leaves the tags of existing tasks alone and closes nothing because of the registry.
+export async function loadRegistry(bin = WORK_BIN) {
+  let out;
+  try {
+    out = await new Promise((resolve, reject) =>
+      execFile(bin, ["list", "--all", "--json", "--no-sync"], {timeout: 30000, maxBuffer: 64 << 20, env: cleanEnv()}, (err, stdout, stderr) => {
+        if (!err) return resolve(stdout);
+        const why = String(stderr || "").trim().split("\n")[0].slice(0, 160);
+        reject(new Error(`exit ${err.code ?? err.signal ?? "?"}${why ? `: ${why}` : ""}`));
+      }),
+    );
+  } catch (e) {
+    log(`registry unreachable (${bin} list: ${e.message}); no tasks created, tags left alone`);
+    return null;
+  }
+  return parseRegistry(out);
+}
+
+export function parseRegistry(text) {
+  let j;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    j = null;
+  }
+  if (!j || !Array.isArray(j.items) || j.items.some((i) => typeof i?.id !== "string" || typeof i?.state !== "string")) {
+    log("registry answer is not the expected `work list --json` shape; treated as unreadable (no tasks created, tags left alone)");
+    return null;
+  }
+  // An empty registry is a broken read, not a fact: treated as unreadable.
+  if (!j.items.length) {
+    log("registry answer has no items; treated as unreadable (no tasks created, tags left alone)");
+    return null;
+  }
+  const byId = new Map();
+  const byPath = new Map();
+  for (const i of j.items) {
+    byId.set(i.id, i);
+    if (i.source_path) byPath.set(realpath(i.source_path), i);
+  }
+  return {byId, byPath};
+}
+
+const realpath = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+// The registry item a record file belongs to: the item its header names (headerItemId), else the item whose
+// source_path is this file, else the item named like `work import` names a record (dispatcher importer.record_id): the
+// file stem, or, one directory below a root, the directory for progress.md / handoff.md / record.md.
+const DIR_NAMED_FILES = new Set(["progress.md", "handoff.md", "record.md"]);
+export function itemFor(registry, file, rootPath, headerId = null) {
+  const named = headerId ? registry.byId.get(headerId) : undefined;
+  if (named) return named;
+  const own = registry.byPath.get(realpath(file));
+  if (own) return own;
+  const nested = path.dirname(file) !== rootPath;
+  const id = nested && DIR_NAMED_FILES.has(path.basename(file).toLowerCase()) ? path.basename(path.dirname(file)) : path.basename(file, ".md");
+  return registry.byId.get(id);
 }
 
 // One work unit per record file: a .md file directly in a root or one directory below it
@@ -184,7 +302,7 @@ export function closeRecord(rec, reason) {
   }
   const fresh = parseRecord(rec.file, text);
   if (!fresh || fresh.state !== rec.state || (fresh.thread?.link ?? null) !== (rec.thread?.link ?? null)) return "changed";
-  if (fresh.state === "done") return "done";
+  if (CLOSED.has(fresh.state)) return "done";
   const lines = text.split("\n");
   lines[2] = `Work state: done (${reason}, ${today()})${lines[2].endsWith("\r") ? "\r" : ""}`;
   const tmp = path.join(path.dirname(rec.file), `.${path.basename(rec.file)}.sp-sync-${process.pid}.tmp`);
@@ -216,11 +334,21 @@ class SP {
     if (!r.ok || !json?.ok) {
       const err = new Error(`SP ${method} ${p.split("?")[0]} -> ${r.status} ${text.slice(0, 200)}`);
       err.status = r.status;
+      // SP's error body: {"ok":false,"error":{"code":"TASK_NOT_FOUND",...}} (a bare string code is accepted too).
+      const e = json?.error;
+      err.code = typeof e === "string" ? e : typeof e?.code === "string" ? e.code : undefined;
       throw err;
     }
     return json.data;
   }
 }
+
+// The task is gone from SP (e.g. a done task archived there): only a 404 that says TASK_NOT_FOUND. Any other 404 or
+// error is an ordinary error (counted, retried next run, the task id kept).
+export const taskNotFound = (e) => e?.status === 404 && e?.code === "TASK_NOT_FOUND";
+// Task ids SP answered TASK_NOT_FOUND for, per record (st.dead, plus a legacy st.gone): never picked again.
+const deadIds = (st) => [...(st?.dead ?? []), ...(st?.gone?.taskId ? [st.gone.taskId] : [])];
+const DEAD_KEEP = 20;
 
 const markerOf = (notes) => /^sp-sync: (\/.+)$/m.exec(notes ?? "")?.[1]?.trim() ?? null;
 
@@ -480,9 +608,10 @@ async function main() {
   }
 }
 
-async function sync(sp, t3) {
+export async function sync(sp, t3, {registry} = {}) {
   const {state, first} = loadState();
   if (first) log("first run (no state yet): creating and updating SP tasks only, no closures applied");
+  if (registry === undefined) registry = await loadRegistry();
 
   const [projects, firstTags] = await Promise.all([sp.req("GET", "/projects"), sp.req("GET", "/tags")]);
   let tags = firstTags;
@@ -522,6 +651,7 @@ async function sync(sp, t3) {
     if (t.parentId) continue;
     const key = markerOf(t.notes);
     if (!key || !rootOf(key)) continue;
+    if (deadIds(state.units[key]).includes(t.id)) continue; // SP said TASK_NOT_FOUND for it: never touched again
     const prev = tasksByKey.get(key);
     if (!prev || (prev.isDone && !t.isDone)) tasksByKey.set(key, t);
   }
@@ -540,7 +670,17 @@ async function sync(sp, t3) {
     } else plan(`drop legacy state ${key}`);
   }
 
-  const stats = {records: units.length, created: 0, updated: 0, closed: 0, spDone: 0, reopened: 0, errors: 0};
+  const stats = {records: units.length, created: 0, updated: 0, closed: 0, spDone: 0, reopened: 0, unregistered: 0, held: 0, gone: 0, errors: 0};
+  // SP answered 404 TASK_NOT_FOUND for a task it still lists (e.g. a done task archived in SP): the task id is dropped
+  // and remembered as dead (never picked again), and the record is left alone (no retry, no new task) until its state
+  // changes; logged once, when it happens.
+  const taskGone = (st, task, rec, key) => {
+    log(`SP task "${task.title}" (${task.id}) not found in SP (404 TASK_NOT_FOUND); dropped, not retried while the record stays ${rec ? rec.state : "deleted"} <- ${key}`);
+    st.gone = {taskId: task.id, recState: rec ? rec.state : null};
+    st.dead = [...new Set([...(st.dead ?? []), task.id])].slice(-DEAD_KEEP);
+    st.taskId = undefined;
+    stats.gone++;
+  };
   const seenKeys = new Set();
   const markSpDone = async (task, st, body = {}) => {
     if (!DRY) {
@@ -553,24 +693,48 @@ async function sync(sp, t3) {
   for (const u of units) {
     seenKeys.add(u.key);
     const rec = u.rec;
+    const st = (state.units[u.key] ||= {});
+    let task = tasksByKey.get(u.key);
     try {
-      const st = (state.units[u.key] ||= {});
       st.missing = 0;
-      let task = tasksByKey.get(u.key);
-      const desiredTagNames = rec.state === "waiting-owner" ? [TAG_WAITING] : rec.state === "partially-applied" ? [TAG_PARTIAL] : rec.state === "active" ? [ownerIsNext(rec) ? TAG_WAITING : TAG_ACTIVE] : [];
-      const desiredTagIds = desiredTagNames
-        .map((n) => {
-          const id = tagId(n);
-          if (!id) warnOnce(`tag:${n}`, `SP tag "${n}" is missing and the REST API cannot create tags: create it in SP once`);
-          return id;
-        })
-        .filter(Boolean);
+      // Registry-gated creation: a record gets a new SP task only when its registry item exists. A record that already
+      // has a task keeps being synced (closures both ways, reopen, notes) whether or not it is registered; tasks are
+      // never deleted. Registry unreadable: no task is created and the tags of existing tasks are left alone.
+      const item = registry ? itemFor(registry, u.key, u.root.path, rec.itemId) : undefined;
+      if (registry && !item) stats.unregistered++;
+      if (st.gone) {
+        if (st.gone.recState === rec.state) {
+          vlog(`${rec.file}: its SP task ${st.gone.taskId} is gone (404); left alone until the record's state changes`);
+          continue;
+        }
+        // The dead id stays in st.dead (also for a legacy st.gone written before st.dead existed): never picked again.
+        st.dead = [...new Set([...(st.dead ?? []), st.gone.taskId])].slice(-DEAD_KEEP);
+        delete st.gone;
+      }
+      const desiredTagIds = registry
+        ? desiredTagNames(rec, item)
+            .map((n) => {
+              const id = tagId(n);
+              if (!id) warnOnce(`tag:${n}`, `SP tag "${n}" is missing and the REST API cannot create tags: create it in SP once`);
+              return id;
+            })
+            .filter(Boolean)
+        : null;
       const projId = u.root.project ? projectId(u.root.project) : undefined;
       if (u.root.project && !projId) warnOnce(`proj:${u.root.project}`, `SP project "${u.root.project}" does not exist: its tasks stay in the Inbox until you create it in SP`);
 
       if (!task) {
-        if (rec.state === "done") {
-          vlog(`${rec.file}: done, no SP task; skipped`);
+        if (CLOSED.has(rec.state)) {
+          vlog(`${rec.file}: ${rec.state}, no SP task; skipped`);
+          continue;
+        }
+        if (!registry) {
+          stats.held++;
+          vlog(`${rec.file}: registry unreadable; no SP task created this run`);
+          continue;
+        }
+        if (!item) {
+          vlog(`${rec.file}: no registry item; no SP task created`);
           continue;
         }
         const body = {
@@ -595,7 +759,7 @@ async function sync(sp, t3) {
 
       st.taskId = task.id;
       // 1. SP task marked done by the owner while the record is not done (never a task sp-sync closed itself).
-      if (!first && task.isDone && st.seenOpen && st.closedBy !== "sp-sync" && rec.state !== "done") {
+      if (!first && task.isDone && st.seenOpen && st.closedBy !== "sp-sync" && !CLOSED.has(rec.state)) {
         plan(`close record ${rec.file}: SP task done -> line 3 "closed by owner in Super Productivity"`);
         if (!DRY) {
           const reason = "closed by owner in Super Productivity";
@@ -618,19 +782,24 @@ async function sync(sp, t3) {
         }
         continue;
       }
-      // 2. Record done -> SP task done.
-      if (rec.state === "done") {
+      // 2. Record closed (done, cancelled) -> SP task done.
+      if (CLOSED.has(rec.state)) {
         if (!task.isDone) {
-          plan(`mark SP task done "${task.title}" (record done) <- ${rec.file}`);
+          plan(`mark SP task done "${task.title}" (record ${rec.state}) <- ${rec.file}`);
           await markSpDone(task, st);
         }
-        st.recState = "done";
+        st.recState = rec.state;
         st.seenOpen = false;
         continue;
       }
       // 3. Settling or archiving the thread closes nothing (the owner closes work explicitly: done in SP, or a tap in Telegram).
-      // 4. Record reopened (or back after a deletion) after sp-sync closed the task: reopen it.
-      if (task.isDone && (st.recState === "done" || st.closedBy === "sp-sync")) {
+      // 4. Record reopened (or back after a deletion) after sp-sync closed the task: reopen it. Not when the registry
+      // item is closed: a stale record header (line 3 still "active") must not reopen finished work in SP.
+      if (task.isDone && item && CLOSED.has(item.state)) {
+        vlog(`${rec.file}: record says ${rec.state} but item ${item.id} is ${item.state}; SP task left done`);
+        continue;
+      }
+      if (task.isDone && (CLOSED.has(st.recState) || st.closedBy === "sp-sync")) {
         plan(`reopen SP task "${task.title}" (record is not done) <- ${rec.file}`);
         if (!DRY) {
           await sp.req("PATCH", `/tasks/${task.id}`, {isDone: false});
@@ -645,10 +814,12 @@ async function sync(sp, t3) {
         const notes = buildNotes(rec, task.notes);
         if (notes !== (task.notes ?? "")) changes.notes = notes;
         if (st.title !== rec.title && task.title !== rec.title) changes.title = rec.title;
-        const ours = new Set(OUR_TAGS.map(tagId).filter(Boolean));
-        const kept = (task.tagIds ?? []).filter((id) => !ours.has(id));
-        const wantTags = [...kept, ...desiredTagIds];
-        if (wantTags.length !== (task.tagIds ?? []).length || wantTags.some((id) => !(task.tagIds ?? []).includes(id))) changes.tagIds = wantTags;
+        if (desiredTagIds) {
+          const ours = new Set(OUR_TAGS.map(tagId).filter(Boolean));
+          const kept = (task.tagIds ?? []).filter((id) => !ours.has(id));
+          const wantTags = [...kept, ...desiredTagIds];
+          if (wantTags.length !== (task.tagIds ?? []).length || wantTags.some((id) => !(task.tagIds ?? []).includes(id))) changes.tagIds = wantTags;
+        }
         if (projId && task.projectId === "INBOX_PROJECT") changes.projectId = projId;
         if (Object.keys(changes).length) {
           plan(`update SP task "${task.title}": ${Object.keys(changes).join(", ")} <- ${rec.file}`);
@@ -660,6 +831,10 @@ async function sync(sp, t3) {
       }
       st.recState = rec.state;
     } catch (e) {
+      if (taskNotFound(e) && task) {
+        taskGone(st, task, rec, rec.file);
+        continue;
+      }
       stats.errors++;
       log(`error on ${rec.file}: ${e.message}`);
     }
@@ -671,8 +846,8 @@ async function sync(sp, t3) {
     if (seenKeys.has(key) || task.isDone) continue;
     const root = rootOf(key);
     if (!root || !okRoots.has(root.path)) continue;
+    const st = (state.units[key] ||= {});
     try {
-      const st = (state.units[key] ||= {});
       if (!fileMissing(key)) {
         st.missing = 0;
         log(`warning: "${task.title}" (${key}) has an SP task and the file exists, but it is not a scanned record; left alone`);
@@ -687,13 +862,17 @@ async function sync(sp, t3) {
       const notes = `${task.notes ?? ""}\n\nsp-sync: record deleted ${today()}`;
       await markSpDone(task, st, {notes, isIgnoreShortSyntax: true});
     } catch (e) {
+      if (taskNotFound(e)) {
+        taskGone(st, task, null, key);
+        continue;
+      }
       stats.errors++;
       log(`error on deleted record ${key}: ${e.message}`);
     }
   }
 
   if (!DRY) saveState(state);
-  log(`${DRY ? "dry run: " : ""}${stats.records} records, created ${stats.created}, updated ${stats.updated}, records closed ${stats.closed}, SP tasks done ${stats.spDone}, reopened ${stats.reopened}, errors ${stats.errors}`);
+  log(`${DRY ? "dry run: " : ""}${stats.records} records, created ${stats.created}, updated ${stats.updated}, records closed ${stats.closed}, SP tasks done ${stats.spDone}, reopened ${stats.reopened}, unregistered ${stats.unregistered}, held ${stats.held}, gone ${stats.gone}, errors ${stats.errors}`);
   return 0;
 }
 
