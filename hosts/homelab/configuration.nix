@@ -284,6 +284,7 @@ in {
     ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
+    ./approved-deploy-probe.nix # 4.4 acceptance A1: /etc/approved-deploy-probe
   ];
 
   approvedDeploy.lanAddress = lanIp;
