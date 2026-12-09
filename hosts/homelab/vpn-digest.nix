@@ -4,7 +4,8 @@
 #
 # The run is three units, started in order by one root orchestrator (vpn-digest.service, or vpn-digest-dryrun.service) that holds a
 # lock for the whole run, so a real and a dry run never overlap. The fleet is reachable only through the wg-quick tunnel `vpnfleet`
-# (see Network below); the orchestrator brings it up around the collect step and around the send step and nowhere else:
+# (see Network below); the orchestrator brings it up around the collect step, and around the send step only without the bot
+# token secret, and nowhere else:
 #   collect  vpn-digest-collect   with the secrets (ssh key, gh token, bsk key): pulls the repos, runs bin/refresh.sh, checks the data.
 #   write    vpn-digest-write     `claude -p`, the only step the model sees. It cannot read /run/agenix or ~/.ssh, has only its own
 #                                 CLAUDE_CODE_OAUTH_TOKEN, tools Read/Write/Edit plus bin/check-tg.sh, and bin/, sql/, tools/, .git
@@ -15,6 +16,9 @@
 #                                 (vpn-digest-tg-token, a LoadCredential of this unit only) send-tg.sh posts to api.telegram.org
 #                                 from homelab and the step runs without the tunnel; without it, the token is read over ssh on
 #                                 ok-grafana-hz-1 inside the tunnel as before (that long session stalled on 08.12).
+#                                 Drift: the secret is a COPY of fleet-state grafana.alerting.telegram.botToken (values.nix);
+#                                 when that token rotates, re-run the digest repo bin/make-digest-tg-token.sh and redeploy, or
+#                                 every digest send gets 401.
 # The dry run (vpn-digest-dryrun.service) is collect + write into <digest>/dryrun/<date> (gitignored): nothing is sent or pushed.
 # Every step has OnFailure=notify-telegram; so does the setup unit. The orchestrator notifies by itself when it fails for its own
 # reasons (fleet unreachable through the tunnel, tunnel interface still present after the stop). The timer is off until
@@ -26,7 +30,7 @@
 # only, interface `vpnfleet`, autostart off. The fleet accepts the runner's key (ssh-key) directly once the traffic comes through
 # the tunnel. For every step that needs it the orchestrator checks the gate (late start, already sent) first, then starts
 # wg-quick-vpnfleet, probes the fleet (ssh `true` to three fleet hosts as vpn-digest, addresses from fleet-state/_nodes/hosts.nix),
-# runs the step, stops the tunnel right after and checks that the interface is gone. The same happens around send. On any exit
+# runs the step, stops the tunnel right after and checks that the interface is gone. On any exit
 # (failure, TERM) a shell trap stops the running step unit and the tunnel; an ExecStopPost does the same for a kill that skipped the
 # trap, unless another run holds the lock. Up and down times, and how long the tunnel stayed up, go to the journal
 # (journalctl -u vpn-digest -u vpn-digest-dryrun -u wg-quick-vpnfleet).
