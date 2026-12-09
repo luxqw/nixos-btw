@@ -11,7 +11,10 @@
 #                                 and WRITER.md are read-only for it (the send step runs them with the fleet key). It writes
 #                                 digest.tg.html and owner-items.json (the open «Предложения» as data; WRITER.md step 3 reads the
 #                                 previous day's file, statusbot no longer does); the script validates the json and drops a broken file.
-#   send     vpn-digest-send      with the ssh key: bin/send-once.sh, the runs.log line, commit + push of the digest repo.
+#   send     vpn-digest-send      bin/send-once.sh, the runs.log line, commit + push of the digest repo. With the bot token secret
+#                                 (vpn-digest-tg-token, a LoadCredential of this unit only) send-tg.sh posts to api.telegram.org
+#                                 from homelab and the step runs without the tunnel; without it, the token is read over ssh on
+#                                 ok-grafana-hz-1 inside the tunnel as before (that long session stalled on 08.12).
 # The dry run (vpn-digest-dryrun.service) is collect + write into <digest>/dryrun/<date> (gitignored): nothing is sent or pushed.
 # Every step has OnFailure=notify-telegram; so does the setup unit. The orchestrator notifies by itself when it fails for its own
 # reasons (fleet unreachable through the tunnel, tunnel interface still present after the stop). The timer is off until
@@ -46,10 +49,11 @@
 #    the hash of servers.age differs from the recorded one. The tunnel refuses to start when the copy contains DNS, PreUp, PostUp,
 #    PreDown, PostDown or Table lines (they would change the resolver or run commands as root).
 #
-# Secrets (all agenix, owner vpn-digest, 0400, except wg which is root): ssh-key (fleet SSH, the owner's key), gh-token (private
+# Secrets (all agenix, owner vpn-digest, 0400, except wg and tg-token which are root): ssh-key (fleet SSH, the owner's key), gh-token (private
 # state repos over https), bsk-key (bschek balance), claude-token (CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`), ssh-hosts
 # (pinned known_hosts of the fleet hosts), repos (lines `<dir> <clone url>` of the private state repos) and wg (above). Hosts, repos
 # and the tunnel config are secrets and not Nix text because this repo is mirrored to a public GitHub repo.
+# tg-token (optional, see hasTgToken) is the Grafana alerting bot token, root 0400, handed to the send unit only (LoadCredential).
 #
 # Needs no nix daemon: glush.sh bootstraps through nix only when a tool is missing, and every tool it checks is in PATH.
 # Not covered: bin/reach-run.sh and bin/reach-daily.sh (the paid bschek check) stay on the laptop and need nix. Whoever runs a
@@ -81,6 +85,9 @@
 
   secretNames = ["ssh-key" "gh-token" "bsk-key" "claude-token" "ssh-hosts" "repos"];
   secretPath = name: config.age.secrets."vpn-digest-${name}".path;
+  # The Grafana bot token (a copy of the fleet secret grafana.alerting.telegram.botToken). Optional: until the owner adds the file
+  # (and git-adds it: the flake sees tracked files only) nothing changes and the send step reads the token over ssh in the tunnel.
+  hasTgToken = builtins.pathExists ../../secrets/homelab/vpn-digest-tg-token.age;
 
   gitCredential = pkgs.writeShellScript "vpn-digest-git-credential" ''
     [ "$1" = get ] || exit 0
@@ -347,6 +354,10 @@
         rm -rf "$O/owner-items.json"
       fi
 
+      # The bot token credential (hasTgToken): send-tg.sh posts from this host when TG_BOT_TOKEN_FILE is set.
+      if [ -n "''${CREDENTIALS_DIRECTORY:-}" ] && [ -r "$CREDENTIALS_DIRECTORY/tg-token" ]; then
+        export TG_BOT_TOKEN_FILE="$CREDENTIALS_DIRECTORY/tg-token"
+      fi
       "$D/bin/send-once.sh" "$O"
       [ -s "$O/sent.json" ] || { echo "send finished but $O/sent.json is missing: nothing was sent" >&2; exit 1; }
 
@@ -652,6 +663,9 @@
     timeout = "10min";
     dry = false;
     environment = baseEnv // {GIT_CONFIG_GLOBAL = "${gitConfigPlain}";};
+    serviceConfig = lib.optionalAttrs hasTgToken {
+      LoadCredential = ["tg-token:${config.age.secrets.vpn-digest-tg-token.path}"];
+    };
   };
 
   orchestrator = description: script: {
@@ -729,6 +743,14 @@ in {
         # Read by root (wg-quick) only.
         vpn-digest-wg = {
           file = ../../secrets/homelab/vpn-digest-wg.age;
+          owner = "root";
+          mode = "0400";
+        };
+      }
+      // lib.optionalAttrs hasTgToken {
+        # Root only: systemd copies it into the send unit's credential directory (LoadCredential); no other unit sees it.
+        vpn-digest-tg-token = {
+          file = ../../secrets/homelab/vpn-digest-tg-token.age;
           owner = "root";
           mode = "0400";
         };
@@ -852,7 +874,8 @@ in {
           }
           {
             unit = "vpn-digest-send.service";
-            tunnel = true; # send-tg.sh reads the bot token over ssh on ok-grafana-hz-1
+            # With the token secret send-tg.sh posts from homelab; without it, it reads the token over ssh on ok-grafana-hz-1.
+            tunnel = !hasTgToken;
           }
         ];
       });

@@ -21,4 +21,6 @@ in
     "homelab/dispatcher-opengym-token.age".publicKeys = [lux homelab];
     # life tracking 10 stage 2: the gateway's openNutrition read token (the owner makes it in the app after stage 1)
     "homelab/dispatcher-opennutrition-token.age".publicKeys = [lux homelab];
+    # vpn digest: the Grafana alerting bot token, so the send step posts from homelab (hosts/homelab/vpn-digest.nix, hasTgToken)
+    "homelab/vpn-digest-tg-token.age".publicKeys = [lux homelab];
   }
