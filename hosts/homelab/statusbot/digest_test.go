@@ -811,7 +811,7 @@ func TestBackupsLineSaysFreshOrWhichRepoIsStale(t *testing.T) {
 		t.Fatalf("fresh backups not reported as fresh: %q", lines)
 	}
 	b.cfg.Repos["r1"] = Repo{Medium: "usb", Heartbeat: beat("c", 5*24*time.Hour)}
-	if got := strings.Join(b.homelabLines(), "\n"); !strings.Contains(got, "💾 Бэкапы: ⚠️ Фото: r1: 5d") {
+	if got := strings.Join(b.homelabLines(), "\n"); !strings.Contains(got, "💾 Бэкапы: ⚠️ Фото: r1: 5 дн") {
 		t.Fatalf("a stale repo is not named: %q", got)
 	}
 	// the long forms are unchanged
