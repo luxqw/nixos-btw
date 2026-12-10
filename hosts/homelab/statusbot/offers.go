@@ -34,7 +34,7 @@ func newOfferPoller(a *approver) *offerPoller {
 // expandable quote; sections.go), else the gateway's text as plain escaped lines (the gateway cleans and redacts them), with
 // its buttons.
 func renderOffer(o offer) (string, string) {
-	if rich, ok := renderRich(o.richMessage); ok {
+	if rich, ok := renderRich(o.rich()); ok {
 		return rich, buttonsKeyboard(o.Buttons, maxQuestionRows)
 	}
 	text := html.EscapeString(strings.TrimSpace(cutRunes(o.Text, maxOfferRunes)))
