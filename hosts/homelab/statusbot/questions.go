@@ -9,8 +9,11 @@ package main
 //	serve: the urgent poller     every urgentPollSeconds it reads /bot/questions/urgent, sends each urgent question as
 //	                             its own message with buttons at once, and acks it
 //
-//	GET  {botUrl}/bot/questions[?page=N] {"text","buttons":[{"label","action_id","row"}],"empty","count","page","pages",...}
-//	GET  {botUrl}/bot/questions/urgent   {"questions":[{"id","text","buttons":[...]}]}
+//	GET  {botUrl}/bot/questions[?page=N] {"text","buttons":[{"label","action_id","row"}],"empty","count","page","pages",
+//	                                     "head","sections","foot",...}
+//	GET  {botUrl}/bot/questions/urgent   {"questions":[{"id","text","buttons":[...],"head","sections"}]}
+//
+// `head`/`sections`/`foot` (sections.go) are drawn with the brief's renderSection; without them, `text` as plain lines.
 //	POST {botUrl}/bot/questions/<id>/sent {}   the ack, after the message went out
 //
 // The buttons are the digest's action ids ("a:<id>"), so a tap goes through the existing callback handler
@@ -55,12 +58,14 @@ type gatewayQuestions struct {
 	Count   int            `json:"count"`
 	Page    int            `json:"page"`
 	Pages   int            `json:"pages"`
+	richMessage
 }
 
 type urgentQuestion struct {
 	ID      string         `json:"id"`
 	Text    string         `json:"text"`
 	Buttons []digestButton `json:"buttons"`
+	richMessage
 }
 
 func (u urgentQuestion) valid() bool {
@@ -116,6 +121,9 @@ func (a *approver) questionsMessage(page int) (text, markup string, pages int, o
 	markup = buttonsKeyboard(q.Buttons, maxQuestionRows)
 	if markup == "" {
 		return "", "", q.Pages, false, nil
+	}
+	if rich, ok := renderRich(q.richMessage); ok {
+		return rich, markup, q.Pages, true, nil
 	}
 	return questionsText(q.Text), markup, q.Pages, true, nil
 }
@@ -209,7 +217,7 @@ func (p *urgentPoller) ack(id string) error {
 func (p *urgentPoller) send(u urgentQuestion) error {
 	form := url.Values{
 		"chat_id":                  {strconv.FormatInt(p.a.b.chatID, 10)},
-		"text":                     {urgentText(u.Text)},
+		"text":                     {urgentMessage(u)},
 		"parse_mode":               {"HTML"},
 		"disable_web_page_preview": {"true"},
 	}
@@ -217,6 +225,14 @@ func (p *urgentPoller) send(u urgentQuestion) error {
 		form.Set("reply_markup", kb)
 	}
 	return p.a.b.api("sendMessage", form, nil)
+}
+
+// urgentMessage is the urgent question's HTML: its sections when the gateway sent them, else urgentText.
+func urgentMessage(u urgentQuestion) string {
+	if rich, ok := renderRich(u.richMessage); ok {
+		return rich
+	}
+	return urgentText(u.Text)
 }
 
 // urgentText bolds the gateway's first line («‼️ Срочный вопрос (…)») and escapes the rest.

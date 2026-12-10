@@ -30,8 +30,13 @@ func newOfferPoller(a *approver) *offerPoller {
 		sent: map[string]time.Time{}}
 }
 
-// renderOffer is the gateway's text as plain escaped lines (the gateway cleans and redacts them) with its buttons.
+// renderOffer is the offer's sections when the gateway sent them (a launch offer: bold head, dim meta, the whole brief in an
+// expandable quote; sections.go), else the gateway's text as plain escaped lines (the gateway cleans and redacts them), with
+// its buttons.
 func renderOffer(o offer) (string, string) {
+	if rich, ok := renderRich(o.richMessage); ok {
+		return rich, buttonsKeyboard(o.Buttons, maxQuestionRows)
+	}
 	text := html.EscapeString(strings.TrimSpace(cutRunes(o.Text, maxOfferRunes)))
 	return text, buttonsKeyboard(o.Buttons, maxQuestionRows)
 }
