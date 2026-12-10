@@ -344,7 +344,7 @@ func (b *Bot) backupClasses() []backupClass {
 				bc.bad = append(bc.bad, r+": "+a.err)
 			case a.age > maxAge:
 				bc.detail = append(bc.detail, r+" "+agoRU(a.age)+", устарел")
-				bc.bad = append(bc.bad, r+": "+ago(a.age))
+				bc.bad = append(bc.bad, r+": "+agoRU(a.age))
 			default:
 				bc.detail = append(bc.detail, r+" "+agoRU(a.age))
 				bc.copies++
