@@ -192,7 +192,7 @@ func TestDigestIsOneMessageWithCategoriesInOrderOwnLinesCoverageAndTheKeyboard(t
 			t.Errorf("digest lacks %q:\n%s", want, text)
 		}
 	}
-	for _, long := range []string{"<b>Status</b>", "<b>Backups</b>", "Approvals:", "CPU"} {
+	for _, long := range []string{"<b>Состояние</b>", "<b>Бэкапы</b>", "Approvals:", "CPU"} {
 		if strings.Contains(text, long) {
 			t.Errorf("the long form %q is in the digest:\n%s", long, text)
 		}
@@ -815,7 +815,7 @@ func TestBackupsLineSaysFreshOrWhichRepoIsStale(t *testing.T) {
 		t.Fatalf("a stale repo is not named: %q", got)
 	}
 	// the long forms are unchanged
-	if got := b.backups(); !strings.Contains(got, "<b>Backups</b>") || !strings.Contains(got, "r1 5d old") {
+	if got := b.backups(); !strings.Contains(got, "<b>Бэкапы</b>") || !strings.Contains(got, "r1 5 дн, устарел") {
 		t.Fatalf("/backups changed: %q", got)
 	}
 }

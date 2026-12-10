@@ -17,21 +17,21 @@ import (
 
 func (b *Bot) status() string {
 	var s strings.Builder
-	s.WriteString("<b>Status</b>\n")
+	s.WriteString("<b>Состояние</b>\n")
 
 	units := failedUnits()
 	if len(units) == 0 {
-		s.WriteString("✅ no failed units\n")
+		s.WriteString("✅ Упавших юнитов нет\n")
 	} else {
-		fmt.Fprintf(&s, "❌ failed: %s\n", html.EscapeString(strings.Join(units, ", ")))
+		fmt.Fprintf(&s, "❌ Упали: %s\n", html.EscapeString(strings.Join(units, ", ")))
 	}
 
 	if down, err := b.gatusDown(); err != nil {
-		fmt.Fprintf(&s, "⚠️ gatus: %s\n", html.EscapeString(err.Error()))
+		fmt.Fprintf(&s, "⚠️ Gatus не отвечает: %s\n", html.EscapeString(err.Error()))
 	} else if len(down) == 0 {
-		s.WriteString("✅ all checks green\n")
+		s.WriteString("✅ Все проверки зелёные\n")
 	} else {
-		fmt.Fprintf(&s, "❌ down: %s\n", html.EscapeString(strings.Join(down, ", ")))
+		fmt.Fprintf(&s, "❌ Не отвечают: %s\n", html.EscapeString(strings.Join(down, ", ")))
 	}
 
 	for _, d := range b.cfg.Disks {
@@ -46,7 +46,7 @@ func (b *Bot) status() string {
 		if used > 90 {
 			mark = "⚠️"
 		}
-		fmt.Fprintf(&s, "%s %s %.0f%% used, %.0f GB free\n", mark, d, used, free/1e9)
+		fmt.Fprintf(&s, "%s %s: занято %.0f%%, свободно %.0f ГБ\n", mark, d, used, free/1e9)
 	}
 
 	s.WriteString(b.smart())
@@ -121,7 +121,7 @@ func (b *Bot) smartSummary() (parts, failing []string, err error) {
 		mark := ""
 		if d.Device.Status != 0 {
 			failing = append(failing, d.Device.Name)
-			mark = " FAILING"
+			mark = " СБОЙ"
 		}
 		parts = append(parts, fmt.Sprintf("%s %d°C%s", d.Device.Name, d.Smart.Temp, mark))
 	}
@@ -131,7 +131,7 @@ func (b *Bot) smartSummary() (parts, failing []string, err error) {
 func (b *Bot) smart() string {
 	parts, failing, err := b.smartSummary()
 	if err != nil {
-		return "⚠️ scrutiny: " + html.EscapeString(err.Error()) + "\n"
+		return "⚠️ Scrutiny не отвечает: " + html.EscapeString(err.Error()) + "\n"
 	}
 	icon := "✅"
 	if len(failing) > 0 {
@@ -169,7 +169,7 @@ func machine() string {
 	if mem["MemTotal"] > 0 {
 		used = 100 * (1 - mem["MemAvailable"]/mem["MemTotal"])
 	}
-	return fmt.Sprintf("🌡 CPU %.0f°C · load %.2f · RAM %.0f%% · up %s\n", cpu, load, used, ago(up))
+	return fmt.Sprintf("🌡 CPU %.0f°C · нагрузка %.2f · RAM %.0f%% · аптайм %s\n", cpu, load, used, agoRU(up))
 }
 
 type lockedRev struct {
@@ -219,20 +219,20 @@ func (b *Bot) drift() string {
 
 	var lock flakeLock
 	if err := getJSON(b.cfg.FlakeLock, &lock); err != nil {
-		return "⚠️ can't read flake.lock from GitHub\n"
+		return "⚠️ Не удалось прочитать flake.lock с GitHub\n"
 	}
 	pinned, ok := lock.nixpkgs()
 	if !ok {
-		return "⚠️ no nixpkgs in flake.lock on GitHub\n"
+		return "⚠️ В flake.lock на GitHub нет nixpkgs\n"
 	}
 	if strings.HasPrefix(pinned.Rev, deployedRev) {
-		return fmt.Sprintf("✅ deployed nixpkgs %s matches GitHub\n", deployed.Format("2006-01-02"))
+		return fmt.Sprintf("✅ nixpkgs на хосте (%s) совпадает с GitHub\n", deployed.Format("2006-01-02"))
 	}
 	days := int(time.Unix(pinned.LastModified, 0).Sub(deployed).Hours() / 24)
 	if days <= 0 {
-		return fmt.Sprintf("ℹ️ deployed nixpkgs %s differs from GitHub's (not older)\n", deployed.Format("2006-01-02"))
+		return fmt.Sprintf("ℹ️ nixpkgs на хосте (%s) отличается от GitHub, но не старее\n", deployed.Format("2006-01-02"))
 	}
-	return fmt.Sprintf("⚠️ homelab is %d days behind flake.lock on GitHub: run deploy-homelab\n", days)
+	return fmt.Sprintf("⚠️ Хоумлаб отстаёт от flake.lock на GitHub на %s: запусти deploy-homelab\n", ruCount(days, "день", "дня", "дней"))
 }
 
 // ── /backups ──────────────────────────────────────────────────────────────
@@ -245,29 +245,29 @@ type snapshotAge struct {
 func (b *Bot) repoAge(name string) snapshotAge {
 	r, ok := b.cfg.Repos[name]
 	if !ok {
-		return snapshotAge{err: "not set up"}
+		return snapshotAge{err: "не настроен"}
 	}
 	if r.Heartbeat != "" {
 		raw, err := os.ReadFile(r.Heartbeat)
 		if err != nil {
-			return snapshotAge{err: "never reported"}
+			return snapshotAge{err: "ни разу не отчитался"}
 		}
 		ts, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 		if err != nil {
-			return snapshotAge{err: "bad heartbeat"}
+			return snapshotAge{err: "битый heartbeat"}
 		}
 		return snapshotAge{age: time.Since(time.Unix(ts, 0))}
 	}
 	out, err := run("restic", "-r", r.Repo, "--password-file", b.cfg.PasswordFile,
 		"snapshots", "--latest", "1", "--json", "--no-lock", "-q")
 	if err != nil {
-		return snapshotAge{err: "unreadable"}
+		return snapshotAge{err: "не читается"}
 	}
 	var snaps []struct {
 		Time time.Time `json:"time"`
 	}
 	if json.Unmarshal([]byte(out), &snaps) != nil || len(snaps) == 0 {
-		return snapshotAge{err: "no snapshots"}
+		return snapshotAge{err: "нет снимков"}
 	}
 	latest := snaps[0].Time
 	for _, s := range snaps {
@@ -276,6 +276,30 @@ func (b *Bot) repoAge(name string) snapshotAge {
 		}
 	}
 	return snapshotAge{age: time.Since(latest)}
+}
+
+// agoRU is ago in Russian words, for the long forms (/status, /backups): "15 мин", "5 ч", "3 дн".
+func agoRU(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d мин", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d ч", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%d дн", int(d.Hours()/24))
+	}
+}
+
+// ruCount is n with the Russian noun form that agrees with it: ruCount(3, "копия", "копии", "копий") is "3 копии".
+func ruCount(n int, one, few, many string) string {
+	form := many
+	switch m10, m100 := n%10, n%100; {
+	case m10 == 1 && m100 != 11:
+		form = one
+	case m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14):
+		form = few
+	}
+	return fmt.Sprintf("%d %s", n, form)
 }
 
 func ago(d time.Duration) string {
@@ -319,10 +343,10 @@ func (b *Bot) backupClasses() []backupClass {
 				bc.detail = append(bc.detail, r+" "+a.err)
 				bc.bad = append(bc.bad, r+": "+a.err)
 			case a.age > maxAge:
-				bc.detail = append(bc.detail, r+" "+ago(a.age)+" old")
+				bc.detail = append(bc.detail, r+" "+agoRU(a.age)+", устарел")
 				bc.bad = append(bc.bad, r+": "+ago(a.age))
 			default:
-				bc.detail = append(bc.detail, r+" "+ago(a.age))
+				bc.detail = append(bc.detail, r+" "+agoRU(a.age))
 				bc.copies++
 				medium := b.cfg.Repos[r].Medium
 				media[medium] = true
@@ -342,18 +366,19 @@ func (b *Bot) backupClasses() []backupClass {
 
 func (b *Bot) backups() string {
 	var s strings.Builder
-	s.WriteString("<b>Backups</b> (3 copies · 2 media · 1 offsite)\n")
+	s.WriteString("<b>Бэкапы</b> (3 копии · 2 носителя · 1 вне дома)\n")
 	for _, c := range b.backupClasses() {
 		icon := "✅"
 		if !c.ok {
 			icon = "⚠️"
 		}
-		off := "no offsite"
+		off := "нет копии вне дома"
 		if c.offsite {
-			off = "offsite"
+			off = "есть копия вне дома"
 		}
-		fmt.Fprintf(&s, "%s <b>%s</b>: %d copies · %d media · %s\n    %s\n",
-			icon, html.EscapeString(c.name), c.copies, c.media, off,
+		fmt.Fprintf(&s, "%s <b>%s</b>: %s · %s · %s\n    %s\n",
+			icon, html.EscapeString(c.name), ruCount(c.copies, "копия", "копии", "копий"),
+			ruCount(c.media, "носитель", "носителя", "носителей"), off,
 			html.EscapeString(strings.Join(c.detail, " · ")))
 	}
 	return s.String()

@@ -176,12 +176,12 @@ func (b *Bot) sendMarkup(text, markup string) error {
 }
 
 var commands = [][2]string{
-	{"status", "health: units, checks, disks, temps, updates"},
-	{"backups", "3-2-1 report per kind of data"},
-	{"backup", "start every backup job now"},
-	{"logs", "last journal lines of a service: /logs immich-server"},
-	{"restart", "restart an allowlisted service: /restart jellyfin"},
-	{"digest", "the morning summary, now"},
+	{"status", "состояние: юниты, проверки, диски, температура, обновления"},
+	{"backups", "бэкапы по правилу 3-2-1 для каждого вида данных"},
+	{"backup", "запустить все бэкапы сейчас"},
+	{"logs", "последние строки журнала сервиса: /logs immich-server"},
+	{"restart", "перезапустить сервис из списка: /restart jellyfin"},
+	{"digest", "утренняя сводка прямо сейчас"},
 }
 
 func (b *Bot) serve() {
@@ -333,7 +333,7 @@ func (b *Bot) handle(text string) string {
 
 func (b *Bot) help() string {
 	var s strings.Builder
-	s.WriteString("<b>homelab</b>\n")
+	s.WriteString("<b>Хоумлаб</b>\n")
 	for _, c := range commands {
 		fmt.Fprintf(&s, "/%s — %s\n", c[0], html.EscapeString(c[1]))
 	}
@@ -383,7 +383,7 @@ func pre(s string) string {
 // for container@pumpkin), and returns the unit or else the reply to send.
 func (b *Bot) unit(svc string) (string, string) {
 	if svc == "" {
-		return "", "which one? " + strings.Join(b.cfg.Services, ", ")
+		return "", "Какой сервис? " + strings.Join(b.cfg.Services, ", ")
 	}
 	if slices.Contains(b.cfg.Services, svc) {
 		return svc, ""
@@ -393,7 +393,7 @@ func (b *Bot) unit(svc string) (string, string) {
 			return s, ""
 		}
 	}
-	return "", "not on the list: " + strings.Join(b.cfg.Services, ", ")
+	return "", "Такого нет в списке. Можно: " + strings.Join(b.cfg.Services, ", ")
 }
 
 func (b *Bot) logs(svc string) string {
@@ -412,7 +412,7 @@ func (b *Bot) restart(svc string) string {
 	}
 	// Longer than a slow stop (90 s for several units) plus the start.
 	if out, err := runFor(5*time.Minute, "systemctl", "restart", svc); err != nil {
-		return "❌ restart failed\n" + pre(out)
+		return "❌ Перезапуск не удался\n" + pre(out)
 	}
 	time.Sleep(3 * time.Second)
 	state, _ := run("systemctl", "is-active", svc)
@@ -422,10 +422,10 @@ func (b *Bot) restart(svc string) string {
 func (b *Bot) backupNow() string {
 	args := append([]string{"start", "--no-block"}, b.cfg.BackupUnits...)
 	if out, err := run("systemctl", args...); err != nil {
-		return "❌ couldn't start\n" + pre(out)
+		return "❌ Не удалось запустить\n" + pre(out)
 	}
-	return "▶️ started: " + html.EscapeString(strings.Join(b.cfg.BackupUnits, ", ")) +
-		"\nAsk /backups in a while; failures arrive here on their own."
+	return "▶️ Запущено: " + html.EscapeString(strings.Join(b.cfg.BackupUnits, ", ")) +
+		"\nЗагляни в /backups позже; о сбоях бот напишет сам."
 }
 
 // digest is the digest text alone (`statusbot print`); digestMessage (digest.go) also returns the keyboard.
