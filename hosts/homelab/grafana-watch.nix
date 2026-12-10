@@ -4,8 +4,8 @@
 # bot. Remove the import in configuration.nix and this file to go back, or set services.grafana-watch.enable = false.
 #
 # Without secrets/homelab/grafana-watch-token.age it checks /api/health only (Grafana up, database ok). With it (a Viewer
-# service-account token of that Grafana) it also checks that the always-firing rule hb-heartbeat is evaluated and that its
-# contact point fed-heartbeat delivered to Telegram within 4h45m, and reports any fed-* contact point whose last send failed.
+# service-account token of that Grafana) it also checks that the always-firing rule hb-heartbeat is evaluated, and
+# reports any fed-* contact point whose last send failed.
 #
 # The test (system.checks) runs the script against a local fake Grafana for each case; it is built with the system.
 {
@@ -58,11 +58,11 @@
     run; expect 0; run; expect 0; run; expect 1; grep -q 'Grafana не отвечает' "out.$n"; run; expect 0
     good; run; expect 1; grep -q 'снова в порядке' "out.$n"; run; expect 0
 
-    # 3. heartbeat not delivered for 5 h
-    echo "== stale heartbeat"; fresh; good
+    # 3. heartbeat not delivered for 5 h (its route is muted in Grafana): not a problem
+    echo "== muted heartbeat"; fresh; good
     jq --arg t "$(ts 18000)" '.[0].integrations[0].lastNotifyAttempt = $t' "$api/alertmanager/grafana/config/api/v1/receivers" > r.json
     cp r.json "$api/alertmanager/grafana/config/api/v1/receivers"
-    run; run; run; expect 1; grep -q 'пульс не отправлялся 5 ч' "out.$n"
+    run; run; run; expect 0
 
     # 4. rule stopped evaluating and errors
     echo "== rule error"; fresh; good
@@ -86,16 +86,7 @@
     # 7. no token, Grafana down and back: the recovery says only what was checked
     echo "== no token recovery"; fresh; rm "$api/health"
     run; run; run; expect 1; good; run; expect 1; grep -q 'снова отвечает' "out.$n"
-    if grep -q 'пульс доходит' "out.$n"; then echo "FAIL: token-less recovery claims the heartbeat"; exit 1; fi
-
-    # 8. Grafana restarted: a zero heartbeat time is unknown, quiet up to 4h45m, then one alert; a real time clears it
-    echo "== heartbeat unknown after restart"; fresh; good; echo fake > cred/grafana-token
-    jq '.[0].integrations[0].lastNotifyAttempt = "0001-01-01T00:00:00.000Z"' "$api/alertmanager/grafana/config/api/v1/receivers" > r.json
-    zero() { good; cp r.json "$api/alertmanager/grafana/config/api/v1/receivers"; }
-    zero; run; run; run; expect 0; [ -s state/hb-unknown-since ]
-    NOW=$((NOW + 16800)); zero; run; run; run; expect 0
-    NOW=$((NOW + 1200)); zero; run; run; run; expect 1; grep -q 'пульс не отправлялся 5 ч: после перезапуска Grafana' "out.$n"
-    good; run; expect 1; grep -q 'пульс доходит' "out.$n"; [ ! -e state/hb-unknown-since ]
+    if grep -q 'правило пульса считается' "out.$n"; then echo "FAIL: token-less recovery claims the rule"; exit 1; fi
 
     echo ok > "$out"
   '';
@@ -121,8 +112,7 @@ in {
         # TELEGRAM_TOKEN and TELEGRAM_CHAT_ID; read by systemd, the unit itself cannot read the file.
         EnvironmentFile = config.age.secrets.telegram.path;
         LoadCredential = lib.optional tokenEnabled "grafana-token:${config.age.secrets.grafana-watch-token.path}";
-        # fails (runs in a row with a problem), alerted (time of the last message) and hb-unknown-since (first run that saw
-        # a zero heartbeat time after a Grafana restart).
+        # fails (runs in a row with a problem) and alerted (time of the last message).
         StateDirectory = "grafana-watch";
         StateDirectoryMode = "0700";
         UMask = "0077";

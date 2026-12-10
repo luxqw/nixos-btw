@@ -3,12 +3,11 @@
 # Checks, from homelab, over the public HTTPS endpoint:
 #   1. /api/health answers 200 with database ok                       (no token needed)
 #   2. rule hb-heartbeat: health ok, state firing, evaluated < 15 min  (needs the read token)
-#   3. contact point fed-heartbeat: last delivery < 4h45m, no error;   (needs the read token)
-#      a zero time (Grafana restarted) counts as unknown and alarms only after 4h45m unknown;
-#      any fed-* integration whose last attempt (< 1 h) failed
+#   3. any fed-* integration whose last attempt (< 1 h) failed       (needs the read token)
+#      The heartbeat route is muted in Grafana (owner 2026-12-10: no heartbeat in the chat), so fed-heartbeat's delivery
+#      is not checked: check 2 proves evaluation, check 3 catches a failed send of a real alert.
 # A problem has to be seen on CONFIRM runs in a row (3 = 15 min) before the homelab bot writes; then at most once per 6 h while
-# it lasts, and once more when it clears. Rule uid, contact point name and the 4 h repeat come from fleet-state
-# grafana/heartbeat-alerts.nix and grafana/alerting-notifications.nix.
+# it lasts, and once more when it clears. The rule uid comes from fleet-state grafana/heartbeat-alerts.nix.
 #
 # Environment: GRAFANA_URL; STATE_DIRECTORY; TELEGRAM_TOKEN and TELEGRAM_CHAT_ID unless DRY_RUN=1 (then messages go to stdout
 # as "SEND: ..."); optional $CREDENTIALS_DIRECTORY/grafana-token; NOW (epoch seconds) and CONFIRM only for tests.
@@ -18,6 +17,7 @@ now=${NOW:-$(date +%s)}
 confirm=${CONFIRM:-3}
 remind=21600
 state=$STATE_DIRECTORY
+rm -f "$state/hb-unknown-since" # left by the version that checked heartbeat deliveries
 token_file=""
 if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -s "$CREDENTIALS_DIRECTORY/grafana-token" ]; then
   token_file=$CREDENTIALS_DIRECTORY/grafana-token
@@ -78,38 +78,6 @@ elif [ -n "$token_file" ]; then
   if [ "$code" != 200 ]; then
     problems+=("состояние отправки Grafana недоступно: код $code")
   else
-    hb=$(jq -c 'first(.[]? | select(.name == "fed-heartbeat") | .integrations[]?) // empty' "$tmp/receivers")
-    if [ -z "$hb" ]; then
-      problems+=("точки отправки пульса fed-heartbeat нет в Grafana")
-    else
-      at=$(jq -r '.lastNotifyAttempt // ""' <<<"$hb")
-      err=$(jq -r '.lastNotifyAttemptError // ""' <<<"$hb")
-      if [ -n "$err" ]; then
-        problems+=("Telegram не принял пульс: $(clean <<<"$err")")
-      fi
-      case "$at" in
-        "" | null | 0001-*)
-          # Unknown, not stale: Grafana keeps the last attempt in memory only, so a restart or an alerting config apply
-          # zeroes it, while the notification log (restored from the database) holds the next heartbeat for up to 4 h.
-          # Alarm only when it stays unknown past the same 4h45m, counted from the first run that saw it unknown.
-          since=$(cat "$state/hb-unknown-since" 2>/dev/null || true)
-          if [ -z "$since" ]; then
-            since=$now
-            echo "$now" >"$state/hb-unknown-since"
-          fi
-          if [ $((now - since)) -gt 17100 ]; then
-            problems+=("пульс не отправлялся $(((now - since) / 3600)) ч: после перезапуска Grafana ни одной отправки")
-          fi
-          ;;
-        *)
-          rm -f "$state/hb-unknown-since"
-          age=$(age_of "$at")
-          if [ -z "$err" ] && [ "$age" -gt 17100 ]; then
-            problems+=("пульс не отправлялся $((age / 3600)) ч")
-          fi
-          ;;
-      esac
-    fi
     # Real alerts: an integration whose last attempt, within the hour, failed.
     while IFS=$'\t' read -r name at err; do
       [ -n "$name" ] || continue
@@ -149,12 +117,12 @@ else
   echo 0 >"$state/fails"
   if [ -n "$alerted" ]; then
     if [ -n "$token_file" ]; then
-      send "✅ Алерты VPN снова в порядке: Grafana отвечает, пульс доходит."
+      send "✅ Алерты VPN снова в порядке: Grafana отвечает, правило пульса считается."
     else
       # Without the token only /api/health is checked: say no more than that.
-      send "✅ Grafana алертов VPN снова отвечает (доставку пульса без токена не проверяю)."
+      send "✅ Grafana алертов VPN снова отвечает (правила без токена не проверяю)."
     fi
     rm -f "$state/alerted"
   fi
-  echo "ok${token_file:+ (rules and delivery checked)}"
+  echo "ok${token_file:+ (rule and recent send errors checked)}"
 fi
