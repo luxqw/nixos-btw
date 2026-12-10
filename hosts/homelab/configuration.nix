@@ -1345,9 +1345,12 @@ in {
     description = "Tell Telegram that %i failed";
     path = [pkgs.curl];
     scriptArgs = "%i";
+    # Russian, parse_mode=HTML: a bold header and the command in <code>. A unit name has no <, > or &, so $1 needs
+    # no HTML escaping.
     script = ''
       curl -sf -o /dev/null "https://api.telegram.org/bot$TELEGRAM_TOKEN/sendMessage" \
-        -d chat_id="$TELEGRAM_CHAT_ID" --data-urlencode text="❌ $1 failed on homelab: journalctl -u $1"
+        -d chat_id="$TELEGRAM_CHAT_ID" -d parse_mode=HTML \
+        --data-urlencode text="❌ <b>Сбой на homelab: $1</b>"$'\n'"<code>journalctl -u $1</code>"
     '';
     serviceConfig = {
       Type = "oneshot";
