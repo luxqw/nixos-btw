@@ -305,7 +305,7 @@ func contractQuestions(t *testing.T, body []byte, m rawObj) {
 			t.Error("a non-empty page has no ids")
 		}
 	}
-	checkRich(t, "questions", q.richMessage, m)
+	checkRich(t, "questions", q.rich(), m)
 }
 
 func contractUrgent(t *testing.T, body []byte, m rawObj) {
@@ -325,7 +325,7 @@ func contractUrgent(t *testing.T, body []byte, m rawObj) {
 			t.Errorf("urgent %d has no buttons", i)
 		}
 		checkButtons(t, "urgent", u.Buttons, rs[i]["buttons"], false)
-		checkRich(t, "urgent", u.richMessage, rs[i])
+		checkRich(t, "urgent", u.rich(), rs[i])
 	}
 }
 
@@ -407,7 +407,7 @@ func contractOffers(t *testing.T, name string, p *offerPoller, key string, m raw
 		if text, _ := p.render(o); text == "" {
 			t.Errorf("%s %d draws nothing", name, i)
 		}
-		checkRich(t, name, o.richMessage, r)
+		checkRich(t, name, o.rich(), r)
 	}
 }
 

@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,6 +31,20 @@ func checkText(t *testing.T, path, got string) {
 	if string(want) != got {
 		t.Errorf("%s differs\n--- want\n%s\n--- got\n%s", path, want, got)
 	}
+}
+
+// rawRich is m as the gateway sends it, in a row's raw keys.
+func rawRich(t *testing.T, m richMessage) richRaw {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r richRaw
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func readSections(t *testing.T, name string, v any) {
@@ -58,7 +74,7 @@ func renders(t *testing.T, name string) (rich, plain []string) {
 	case strings.HasPrefix(name, "questions-"):
 		var q gatewayQuestions
 		readSections(t, name, &q)
-		r, ok := renderRich(q.richMessage)
+		r, ok := renderRich(q.rich())
 		if !ok {
 			t.Fatalf("%s: no sections", name)
 		}
@@ -72,7 +88,7 @@ func renders(t *testing.T, name string) (rich, plain []string) {
 		readSections(t, name, &body)
 		for _, o := range body[key] {
 			r, _ := render(o)
-			o.richMessage = richMessage{}
+			o.richRaw = richRaw{}
 			p, _ := render(o)
 			rich, plain = append(rich, r), append(plain, p)
 		}
@@ -102,7 +118,7 @@ func TestSectionsGolden(t *testing.T) {
 func TestTheBatchDrawsItemTitlesBoldAndContextInAnExpandableQuote(t *testing.T) {
 	var q gatewayQuestions
 	readSections(t, "questions-batch", &q)
-	got, _ := renderRich(q.richMessage)
+	got, _ := renderRich(q.rich())
 	for _, want := range []string{
 		"❓ <b>Вопросы к тебе: 3</b>\n\n<b>Ship the thing</b>\n1. Merge &lt;it&gt; &amp; ship?\n<blockquote expandable>CI зелёный",
 		"\n\n<b>Релиз</b>\n3. ‼️ Что деплоить первым?",
@@ -121,11 +137,11 @@ func TestTheBatchDrawsItemTitlesBoldAndContextInAnExpandableQuote(t *testing.T) 
 
 func TestALaunchOfferShowsTheWholeBriefInAQuoteNeverCut(t *testing.T) {
 	brief := strings.Repeat("слово ", 250) // 1500 characters: the gateway's MAX_BRIEF
-	o := offer{ID: "0f0000000001", Text: "x", richMessage: richMessage{
+	o := offer{ID: "0f0000000001", Text: "x", richRaw: rawRich(t, richMessage{
 		Head: &richHead{Emoji: "🚀", Title: "Запустить тред в «A»?"},
 		Sections: []v3Section{{Key: "launch", Plain: true, Items: []v3Item{
 			{Secondary: "из claude-voice · модель · полный доступ", Quote: brief}}}},
-	}}
+	})}
 	got, _ := renderOffer(o)
 	want := "🚀 <b>Запустить тред в «A»?</b>\n<i>из claude-voice · модель · полный доступ</i>\n<blockquote expandable>" +
 		esc(strings.TrimSpace(brief)) + "</blockquote>"
@@ -197,6 +213,117 @@ func TestTheUrgentSendCarriesTheSections(t *testing.T) {
 	want := "‼️ <b>Срочный вопрос · Релиз</b>\nДеплоить &lt;сейчас&gt; &amp; без ревью?\n" +
 		"<blockquote expandable>Ревьюер в отпуске до 14.12.\nОткат — одна команда.</blockquote>"
 	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Review L2: a rich form this statusbot cannot decode (a future gateway's shape) is ignored, and the row draws its plain
+// `text`: the urgent question and the offer are not skipped, the batch page does not fail.
+func TestAMalformedSectionsFormFallsBackToTheTextInsteadOfDroppingTheRow(t *testing.T) {
+	bad := `"head":"Вопросы","sections":[{"key":"questions","items":[{"n":"1","primary":"x"}]}],"foot":7`
+
+	urgent := `{"questions":[{"id":"q-00000001","text":"‼️ Срочный вопрос\nДа?","buttons":[{"label":"Да","action_id":"` +
+		strings.Repeat("a", 12) + `","row":0}],` + bad + `}]}`
+	us, err := newUrgentPoller(contractApprover(t, []byte(urgent))).fetch()
+	if err != nil || len(us) != 1 {
+		t.Fatalf("urgent row dropped: %d rows, err %v", len(us), err)
+	}
+	if got := urgentMessage(us[0]); got != "<b>‼️ Срочный вопрос</b>\nДа?" {
+		t.Errorf("urgent: %q", got)
+	}
+
+	offers := `{"offers":[{"id":"0f0000000001","text":"🚀 Запустить?",` + bad + `}]}`
+	offs, err := newOfferPoller(contractApprover(t, []byte(offers))).fetch()
+	if err != nil || len(offs) != 1 {
+		t.Fatalf("offer row dropped: %d rows, err %v", len(offs), err)
+	}
+	if got, _ := renderOffer(offs[0]); got != "🚀 Запустить?" {
+		t.Errorf("offer: %q", got)
+	}
+
+	batch := `{"text":"Вопросы к тебе: 1\n\n1. Да?","count":1,"page":0,"pages":1,"buttons":[{"label":"1. Да","action_id":"` +
+		strings.Repeat("b", 12) + `","row":0}],` + bad + `}`
+	text, markup, _, ok, err := contractApprover(t, []byte(batch)).questionsMessage(0)
+	if err != nil || !ok || markup == "" {
+		t.Fatalf("batch page: ok=%v err=%v", ok, err)
+	}
+	if text != "❓ <b>Вопросы к тебе: 1</b>\n\n1. Да?" {
+		t.Errorf("batch: %q", text)
+	}
+	// each key alone: one that does not decode drops the whole rich form, not only itself
+	good := `"head":{"title":"h"},"sections":[{"key":"k","title":"t","items":[{"primary":"p"}]}],"foot":"f"`
+	var r richRaw
+	if err := json.Unmarshal([]byte(`{`+good+`}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := renderRich(r.rich()); !ok {
+		t.Fatal("the well-formed rich form did not draw")
+	}
+	for _, one := range []string{`"head":"x"`, `"sections":{"k":1}`, `"foot":[1]`} {
+		var r richRaw
+		if err := json.Unmarshal([]byte(`{`+good+`,`+one+`}`), &r); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := renderRich(r.rich()); ok {
+			t.Errorf("%s: drew a partly decoded rich form", one)
+		}
+	}
+}
+
+// Review L3: when a batch page is over Telegram's limit, the cut hides the last questions; their buttons go too (an answer
+// button with no question above it is a guess), the shown ones keep theirs.
+func TestACutBatchPageDropsTheButtonsOfTheQuestionsItHides(t *testing.T) {
+	var items []v3Item
+	var buttons []digestButton
+	for i := 1; i <= 8; i++ {
+		// the context starts lines with numbers: a quote line is not a question line
+		items = append(items, v3Item{N: i, Primary: "Вопрос?", Quote: "1. шаг\n9. шаг\n" + strings.Repeat("🙂 контекст ", 50)})
+		for j, label := range []string{"Да", "Нет"} {
+			buttons = append(buttons, digestButton{Label: strconv.Itoa(i) + ". " + label, ActionID: fmt.Sprintf("%011x%d", i, j), Row: i - 1})
+		}
+	}
+	rich := rawRich(t, richMessage{Head: &richHead{Emoji: "❓", Title: "Вопросы к тебе: 8"},
+		Sections: []v3Section{{Key: "questions", Title: "Релиз", Items: items}}})
+	body, err := json.Marshal(map[string]any{"text": "Вопросы к тебе: 8", "count": 8, "page": 0, "pages": 1, "buttons": buttons,
+		"head": rich.RawHead, "sections": rich.RawSections})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, markup, _, ok, err := contractApprover(t, body).questionsMessage(0)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if visibleLen(text) > maxMessageChars || !strings.HasSuffix(text, "\n…") {
+		t.Fatalf("not cut (%d units)", visibleLen(text))
+	}
+	shown := shownNumbers(text)
+	if len(shown) == 0 || len(shown) == 8 || shown[9] {
+		t.Fatalf("shown questions %v", shown)
+	}
+	var kept []string
+	for _, row := range markupRows(t, markup) {
+		for _, b := range row {
+			n, _ := strconv.Atoi(strings.SplitN(b.Text, ".", 2)[0])
+			if !shown[n] {
+				t.Errorf("button %q kept for a question the cut hid", b.Text)
+			}
+			kept = append(kept, b.Text)
+		}
+	}
+	if len(kept) != 2*len(shown) {
+		t.Errorf("kept %d buttons for %d shown questions: %v", len(kept), len(shown), kept)
+	}
+}
+
+// Review L4: the gateway sends a count with no listed line as an untitled plain section whose one item is the header, so
+// the rich away message keeps «⚠️ Не получилось: 2» like its text (a titled section with no items would draw nothing).
+func TestAnAwayCountWithNoListedLineIsDrawn(t *testing.T) {
+	o := offer{ID: "b00000000001", Text: "Пока тебя не было\n\n⚠️ Не получилось: 2\n\n✅ Сделано: 1\n• Closed one",
+		richRaw: rawRich(t, richMessage{Head: &richHead{Title: "Пока тебя не было"}, Sections: []v3Section{
+			{Key: "failed", Plain: true, Items: []v3Item{{Primary: "⚠️ Не получилось: 2"}}},
+			{Key: "done", Emoji: "✅", Title: "Сделано: 1", Items: []v3Item{{Primary: "Closed one"}}}}})}
+	got, _ := renderAway(o)
+	if want := "<b>Пока тебя не было</b>\n⚠️ Не получилось: 2\n\n✅ <b>Сделано: 1</b>\n• Closed one"; got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

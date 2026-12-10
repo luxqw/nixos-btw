@@ -58,14 +58,14 @@ type gatewayQuestions struct {
 	Count   int            `json:"count"`
 	Page    int            `json:"page"`
 	Pages   int            `json:"pages"`
-	richMessage
+	richRaw
 }
 
 type urgentQuestion struct {
 	ID      string         `json:"id"`
 	Text    string         `json:"text"`
 	Buttons []digestButton `json:"buttons"`
-	richMessage
+	richRaw
 }
 
 func (u urgentQuestion) valid() bool {
@@ -118,14 +118,19 @@ func (a *approver) questionsMessage(page int) (text, markup string, pages int, o
 	if q.Empty || strings.TrimSpace(q.Text) == "" {
 		return "", "", q.Pages, false, nil
 	}
-	markup = buttonsKeyboard(q.Buttons, maxQuestionRows)
+	text = questionsText(q.Text)
+	if rich, ok := renderRichBody(q.rich()); ok {
+		text = rich
+	}
+	buttons := q.Buttons
+	if fitted := fitTelegram(text); fitted != text { // a cut page keeps only the buttons of the questions it still shows
+		text, buttons = fitted, shownButtons(q.Buttons, fitted)
+	}
+	markup = buttonsKeyboard(buttons, maxQuestionRows)
 	if markup == "" {
 		return "", "", q.Pages, false, nil
 	}
-	if rich, ok := renderRich(q.richMessage); ok {
-		return rich, markup, q.Pages, true, nil
-	}
-	return questionsText(q.Text), markup, q.Pages, true, nil
+	return text, markup, q.Pages, true, nil
 }
 
 // sendQuestions is `statusbot questions`: it sends the batch, one message per gateway page, or nothing. A page that
@@ -229,7 +234,7 @@ func (p *urgentPoller) send(u urgentQuestion) error {
 
 // urgentMessage is the urgent question's HTML: its sections when the gateway sent them, else urgentText.
 func urgentMessage(u urgentQuestion) string {
-	if rich, ok := renderRich(u.richMessage); ok {
+	if rich, ok := renderRich(u.rich()); ok {
 		return rich
 	}
 	return urgentText(u.Text)
