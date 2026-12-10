@@ -62,6 +62,9 @@ type v3Item struct {
 	Secondary string  `json:"secondary"`
 	Warn      string  `json:"warn"`
 	Link      *v3Link `json:"link"`
+	// Quote is plain text drawn under the item as an expandable quote (the other messages' context or launch brief;
+	// the brief never sends it).
+	Quote string `json:"quote"`
 	// bullet replaces the «N. » / «• » prefix of an item statusbot adds itself (🔐).
 	bullet string
 }
@@ -79,6 +82,9 @@ type v3Section struct {
 	Items []v3Item  `json:"items"`
 	More  *v3Expand `json:"more"`
 	Note  *v3Expand `json:"note"`
+	// Plain draws the items without the «N. » / «• » prefix (the other messages; the brief never sends it). A section with
+	// neither title nor emoji has no title line.
+	Plain bool `json:"plain"`
 }
 
 type v3Top struct {
@@ -156,7 +162,7 @@ func renderItem(it v3Item, inline, prefix bool) string {
 		}
 		first = esc(p) + first
 	}
-	var sec string
+	sec := ""
 	if it.Secondary != "" {
 		if linked {
 			sec = esc(it.Secondary)
@@ -172,14 +178,26 @@ func renderItem(it v3Item, inline, prefix bool) string {
 			sec += " · " + w
 		}
 	}
-	if sec == "" {
-		return first
+	out := first
+	if sec != "" {
+		sec = "<i>" + sec + "</i>"
+		switch {
+		case first == "":
+			out = sec
+		case inline && runeLen(it.Primary)+runeLen(it.Secondary)+runeLen(it.Warn) <= inlineMaxRunes:
+			out = first + " · " + sec
+		default:
+			out = first + "\n" + sec
+		}
 	}
-	sec = "<i>" + sec + "</i>"
-	if inline && runeLen(it.Primary)+runeLen(it.Secondary)+runeLen(it.Warn) <= inlineMaxRunes {
-		return first + " · " + sec
+	if q := strings.TrimSpace(it.Quote); q != "" {
+		quote := "<blockquote expandable>" + esc(q) + "</blockquote>"
+		if out == "" {
+			return quote
+		}
+		return out + "\n" + quote
 	}
-	return first + "\n" + sec
+	return out
 }
 
 // renderExpand draws a `more` or `note` block: the label first, then its items, as an expandable quote. A block with no
@@ -201,17 +219,22 @@ func renderSection(s v3Section) string {
 	if len(s.Items) == 0 && (s.More == nil || (s.More.Label == "" && len(s.More.Items) == 0)) && (s.Note == nil || len(s.Note.Items) == 0) {
 		return ""
 	}
-	title := "<b>" + esc(s.Title) + "</b>"
-	if s.Emoji != "" {
-		title = esc(s.Emoji) + " " + title
+	var lines []string
+	if s.Title != "" || s.Emoji != "" {
+		title := "<b>" + esc(s.Title) + "</b>"
+		if s.Emoji != "" {
+			title = esc(s.Emoji) + " " + title
+		}
+		lines = append(lines, title)
 	}
 	inline := inlineSections[s.Key]
-	lines := []string{title}
 	for _, it := range s.Items {
-		lines = append(lines, renderItem(it, inline, true))
+		if l := renderItem(it, inline, !s.Plain); l != "" {
+			lines = append(lines, l)
+		}
 	}
 	if s.More != nil && (s.More.Label != "" || len(s.More.Items) > 0) {
-		lines = append(lines, renderExpand(s.More, inline, true))
+		lines = append(lines, renderExpand(s.More, inline, !s.Plain))
 	}
 	if s.Note != nil && len(s.Note.Items) > 0 {
 		lines = append(lines, renderExpand(s.Note, false, true)) // the note's lines carry their numbers: «N · это другое» names one

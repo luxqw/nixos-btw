@@ -104,6 +104,7 @@ type offer struct {
 	Text    string         `json:"text"`
 	Buttons []digestButton `json:"buttons"`
 	Urgent  bool           `json:"urgent"`
+	richMessage
 }
 
 // offerPoller polls one of the gateway's offer routes through the approvals client. Only the one goroutine that runs
@@ -136,9 +137,12 @@ func (o offer) valid(idRe *regexp.Regexp) bool {
 	return idRe.MatchString(o.ID) && strings.TrimSpace(o.Text) != ""
 }
 
-// renderAway is the away message: its first line («Пока тебя не было:») in bold, the rest as plain escaped lines (the
+// renderAway is the away message: its sections when the gateway sent them (sections.go), else its first line («Пока тебя не было:») in bold, the rest as plain escaped lines (the
 // gateway cleans and redacts them), with the gateway's buttons.
 func renderAway(o offer) (string, string) {
+	if rich, ok := renderRich(o.richMessage); ok {
+		return rich, buttonsKeyboard(o.Buttons, maxQuestionRows)
+	}
 	lines := strings.Split(strings.TrimSpace(cutRunes(o.Text, maxOfferRunes)), "\n")
 	for i, l := range lines {
 		if i == 0 {

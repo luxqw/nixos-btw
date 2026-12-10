@@ -231,6 +231,59 @@ func checkItems(t *testing.T, where string, got []v3Item, raw []rawObj) {
 	}
 }
 
+// checkRich compares the decoded head/sections/foot of a message (sections.go, statusbot-vpn 01) with the raw row and checks
+// what renderRich draws from them. A row without `sections` must decode to none (statusbot then draws `text`).
+func checkRich(t *testing.T, where string, got richMessage, raw rawObj) {
+	t.Helper()
+	rs, has := raw["sections"].([]any)
+	if !has {
+		if len(got.Sections) != 0 || got.Head != nil {
+			t.Errorf("%s: sections decoded where the answer has none", where)
+		}
+		return
+	}
+	if len(got.Sections) != len(rs) || len(rs) == 0 {
+		t.Fatalf("%s: %d sections decoded of %d", where, len(got.Sections), len(rs))
+	}
+	rh, _ := raw["head"].(rawObj)
+	if got.Head == nil || got.Head.Title == "" || got.Head.Title != rawStr(rh, "title") || got.Head.Emoji != rawStr(rh, "emoji") {
+		t.Errorf("%s: head %+v (raw %v)", where, got.Head, rh)
+	}
+	if got.Foot != rawStr(raw, "foot") {
+		t.Errorf("%s: foot %q (raw %q)", where, got.Foot, rawStr(raw, "foot"))
+	}
+	html, ok := renderRich(got)
+	if !ok || !strings.Contains(html, "<b>"+esc(got.Head.Title)+"</b>") {
+		t.Errorf("%s: renderRich drew no head:\n%s", where, html)
+	}
+	for i, s := range got.Sections {
+		r := rs[i].(rawObj)
+		if s.Key == "" || s.Key != rawStr(r, "key") || s.Title != rawStr(r, "title") || s.Emoji != rawStr(r, "emoji") || s.Plain != rawBool(r, "plain") {
+			t.Errorf("%s section %d: %+v (raw %v)", where, i, s, r)
+		}
+		if s.Title != "" && !strings.Contains(html, "<b>"+esc(s.Title)+"</b>") {
+			t.Errorf("%s section %d: title %q not drawn", where, i, s.Title)
+		}
+		ri := rawRows(t, r, "items")
+		if len(s.Items) != len(ri) || len(ri) == 0 {
+			t.Errorf("%s section %d: %d items decoded of %d", where, i, len(s.Items), len(ri))
+			continue
+		}
+		for j, it := range s.Items {
+			x := ri[j]
+			if it.Primary != rawStr(x, "primary") || it.Secondary != rawStr(x, "secondary") || it.Quote != rawStr(x, "quote") || it.N != rawNum(x, "n") {
+				t.Errorf("%s section %d item %d: %+v (raw %v)", where, i, j, it, x)
+			}
+			if it.Primary == "" && it.Secondary == "" && it.Quote == "" {
+				t.Errorf("%s section %d item %d draws nothing", where, i, j)
+			}
+			if it.Quote != "" && !strings.Contains(html, "<blockquote expandable>"+esc(it.Quote)+"</blockquote>") {
+				t.Errorf("%s section %d item %d: the quote is not drawn whole", where, i, j)
+			}
+		}
+	}
+}
+
 func contractQuestions(t *testing.T, body []byte, m rawObj) {
 	a := contractApprover(t, body)
 	q, err := a.fetchQuestions(rawNum(m, "page"))
@@ -252,6 +305,7 @@ func contractQuestions(t *testing.T, body []byte, m rawObj) {
 			t.Error("a non-empty page has no ids")
 		}
 	}
+	checkRich(t, "questions", q.richMessage, m)
 }
 
 func contractUrgent(t *testing.T, body []byte, m rawObj) {
@@ -271,6 +325,7 @@ func contractUrgent(t *testing.T, body []byte, m rawObj) {
 			t.Errorf("urgent %d has no buttons", i)
 		}
 		checkButtons(t, "urgent", u.Buttons, rs[i]["buttons"], false)
+		checkRich(t, "urgent", u.richMessage, rs[i])
 	}
 }
 
@@ -352,6 +407,7 @@ func contractOffers(t *testing.T, name string, p *offerPoller, key string, m raw
 		if text, _ := p.render(o); text == "" {
 			t.Errorf("%s %d draws nothing", name, i)
 		}
+		checkRich(t, name, o.richMessage, r)
 	}
 }
 

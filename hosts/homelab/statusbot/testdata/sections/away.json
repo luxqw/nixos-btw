@@ -1,0 +1,51 @@
+{
+  "away": [
+    {
+      "buttons": [],
+      "head": {
+        "emoji": "",
+        "title": "Пока тебя не было"
+      },
+      "id": "b00000000001",
+      "sections": [
+        {
+          "emoji": "⚠️",
+          "items": [
+            {
+              "primary": "Сборка отчёта"
+            }
+          ],
+          "key": "failed",
+          "more": null,
+          "note": null,
+          "title": "Не получилось: 1"
+        },
+        {
+          "emoji": "🙋",
+          "items": [
+            {
+              "primary": "Поток A"
+            }
+          ],
+          "key": "waiting_on_owner",
+          "more": null,
+          "note": null,
+          "title": "Ждут тебя: 1"
+        },
+        {
+          "emoji": "✅",
+          "items": [
+            {
+              "primary": "Учёт жизни"
+            }
+          ],
+          "key": "done",
+          "more": null,
+          "note": null,
+          "title": "Сделано: 1"
+        }
+      ],
+      "text": "Пока тебя не было\n\n⚠️ Не получилось: 1\n• Сборка отчёта\n\n🙋 Ждут тебя: 1\n• Поток A\n\n✅ Сделано: 1\n• Учёт жизни"
+    }
+  ]
+}
