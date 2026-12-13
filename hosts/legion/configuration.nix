@@ -708,6 +708,12 @@ in {
     package = pkgs.wireshark;
   };
 
+  # Temporary: Throne VPN client with TUN mode (core gets its privileges here).
+  programs.throne = {
+    enable = true;
+    tunMode.enable = true;
+  };
+
   # The daemon behind DMS's Phone Connect plugin; opens 1714-1764 for the phone.
   programs.kdeconnect.enable = true;
   # The launcher's file search (DMS's dux-search check).
