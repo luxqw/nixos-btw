@@ -714,6 +714,9 @@ in {
     tunMode.enable = true;
   };
 
+  # DMS Quick Capture's screen recording backend (needs its capability wrapper).
+  programs.gpu-screen-recorder.enable = true;
+
   # The daemon behind DMS's Phone Connect plugin; opens 1714-1764 for the phone.
   programs.kdeconnect.enable = true;
   # The launcher's file search (DMS's dux-search check).
