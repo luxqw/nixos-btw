@@ -746,6 +746,8 @@ in {
     tunnelCli
     nixosCheck
     pkgs.brightnessctl
+    # DMS Quick Capture runs `file -b` to validate every image it opens.
+    pkgs.file
 
     # niri starts it on demand for X11 clients.
     pkgs.xwayland-satellite
