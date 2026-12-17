@@ -775,7 +775,7 @@ in {
 
   # Without a cap the journal grew to gigabytes.
   services.journald.settings.Journal = {
-    SystemMaxUse = "1G";
+    SystemMaxUse = "300M";
     MaxRetentionSec = "3month";
   };
 
