@@ -6,12 +6,6 @@
     zen-browser.url = "github:0xc000022070/zen-browser-flake";
     claude-code.url = "github:sadjow/claude-code-nix";
     clin.url = "github:reekta92/clin-rs";
-    creamlinux-installer = {
-      type = "github";
-      owner = "Novattz";
-      repo = "creamlinux-installer";
-      flake = false;
-    };
     dux-shell = {
       url = "github:duxlabs-dev/dux-shell/v2.1.0";
       inputs.nixpkgs.follows = "nixpkgs";

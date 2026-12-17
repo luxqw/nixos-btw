@@ -1384,7 +1384,6 @@ in {
     games = [
       protonup-qt
       inputs.elyprismlauncher.packages.${system}.default
-      (import inputs.creamlinux-installer {inherit pkgs;})
     ];
 
     cli = [
