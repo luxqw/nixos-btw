@@ -38,6 +38,7 @@
     couchdb = 5984;
     firefly = 8084;
     flaresolverr = 8191;
+    forgejo = 3070; # hosts/homelab/forgejo.nix (HTTP_PORT)
     gatus = 8083;
     harmonia = 5000;
     homemusic = 8092;
@@ -53,6 +54,8 @@
     qbittorrent = 8080;
     scrutiny = 8081;
     syncthing = 8384;
+    t3code = 3773; # the t3auto server (nixos-private), loopback only
+    telegram-mcp = 8765; # hosts/homelab/telegram-mcp.nix, loopback only (listens once Telegram is connected)
     torrserver = 8091;
     vaultwarden = 8222;
     webdav = 6065;
@@ -86,6 +89,7 @@
   photosRepo = "/var/backup/photos";
   filesRepo = "/var/backup/files";
   vaultwardenBackup = "/var/lib/backups/vaultwarden";
+  forgejoDump = "/var/lib/forgejo/dump/forgejo-dump.tar";
 
   storagebox = lib.importJSON ../storagebox.json;
 
@@ -283,6 +287,7 @@ in {
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./approved-deploy-probe.nix # 4.4 acceptance A1: /etc/approved-deploy-probe
+    ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
   ];
 
   approvedDeploy.lanAddress = lanIp;
@@ -465,6 +470,7 @@ in {
         "home.${domain}" = proxy ports.homepage;
         "beszel.${domain}" = proxy ports.beszel;
         "status.${domain}" = proxy ports.gatus;
+        "forgejo.${domain}" = proxy ports.forgejo;
         "disks.${domain}" = proxy ports.scrutiny;
         "cache.${domain}" = proxy ports.harmonia;
         "adguard.${domain}" = guarded ports.adguard;
@@ -622,6 +628,9 @@ in {
           (listening "karakeep")
           (local "firefly" "/health")
           (listening "anix")
+          (listening "t3code")
+          (listening "telegram-mcp")
+          (local "forgejo" "/api/healthz")
           {
             name = "pumpkin";
             url = "tcp://${pumpkin.localAddress}:${toString pumpkin.port}";
@@ -1385,11 +1394,11 @@ in {
   # Restores the newest offsite copy of Vaultwarden's database and opens it, so a
   # backup that can't be restored shows up here and not on the day it's needed.
   systemd.services.restore-test = {
-    description = "Restore Vaultwarden from the offsite backup and check it";
+    description = "Restore Vaultwarden and the Forgejo dump from the offsite backup and check them";
     after = ["network-online.target"];
     wants = ["network-online.target"];
     startAt = "monthly";
-    path = [pkgs.restic pkgs.openssh pkgs.sqlite];
+    path = [pkgs.restic pkgs.openssh pkgs.sqlite pkgs.gnutar];
     environment = {
       RESTIC_REPOSITORY = "sftp:storagebox:restic";
       RESTIC_PASSWORD_FILE = config.age.secrets.restic.path;
@@ -1399,10 +1408,14 @@ in {
       dir=$(mktemp -d)
       trap 'rm -rf "$dir"' EXIT
       # System units have no HOME for a cache, and a test should not trust local state.
-      restic --no-cache restore latest --target "$dir" --include ${vaultwardenBackup}
+      restic --no-cache restore latest --target "$dir" --include ${vaultwardenBackup} --include ${forgejoDump}
       db=$dir${vaultwardenBackup}/db.sqlite3
       [ "$(sqlite3 "$db" 'PRAGMA integrity_check')" = ok ]
       [ "$(sqlite3 "$db" 'SELECT count(*) FROM users')" -gt 0 ]
+      # Forgejo: the nightly dump's SQL loads into a fresh sqlite that is intact and has users (lux exists from day one).
+      tar -xOf "$dir${forgejoDump}" forgejo-db.sql | sqlite3 "$dir/forgejo.db"
+      [ "$(sqlite3 "$dir/forgejo.db" 'PRAGMA integrity_check')" = ok ]
+      [ "$(sqlite3 "$dir/forgejo.db" 'SELECT count(*) FROM "user"')" -gt 0 ]
     '';
     serviceConfig = {
       Type = "oneshot";
