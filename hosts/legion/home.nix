@@ -5,8 +5,9 @@
   inputs,
   ...
 }: let
-  t3Pkgs = inputs.t3-code-nix.packages.${pkgs.stdenv.hostPlatform.system};
-  t3Release = import ./t3code-nightly.nix;
+  t3 = import ../common/t3code.nix {inherit pkgs inputs;};
+  inherit (t3) t3Pkgs;
+  t3Release = t3.release;
   # The deployed dispatcher CLI (the study timers below call it by its store path). It must be the `dispatcher-browser`
   # package, the one services.dispatcher-bridge uses (configuration.nix): only its `work` wrapper sets
   # DISPATCHER_PLAYWRIGHT_MCP / DISPATCHER_PLAYWRIGHT_BROWSERS, which the agent browser (`work browser mcp`, started by
@@ -30,12 +31,7 @@
         '';
     });
   };
-  # Newer server builds bundle a Vulkan transcriber and musl twins of glibc
-  # modules; the musl ones never load on NixOS.
-  t3Server = (t3Pkgs.t3code-server-nightly.override {release = t3Release;}).overrideAttrs (old: {
-    buildInputs = old.buildInputs ++ [pkgs.vulkan-loader];
-    autoPatchelfIgnoreMissingDeps = ["libc.musl-x86_64.so.1"];
-  });
+  t3Server = t3.server;
   nvimGrammars = pkgs.symlinkJoin {
     name = "nvim-treesitter-parsers";
     paths = with pkgs.vimPlugins.nvim-treesitter.grammarPlugins; [
