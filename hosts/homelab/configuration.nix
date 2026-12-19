@@ -1198,9 +1198,10 @@ in {
         enable = true;
         package = inputs.pumpkin.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (old: {
           meta = old.meta // {mainProgram = "pumpkin";};
-          # zstd-sys probes pkg-config for libzstd with the 2026-12 nixpkgs.
+          # zstd-sys probes pkg-config for libzstd with the 2026-12 nixpkgs; aws-lc-sys, too, must link a system
+          # AWS-LC since the 2026-12-16 nixpkgs (the cargo setup hook sets AWS_LC_SYS_USE_SYSTEM=1).
           nativeBuildInputs = (old.nativeBuildInputs or []) ++ [pkgs.pkg-config];
-          buildInputs = (old.buildInputs or []) ++ [pkgs.zstd];
+          buildInputs = (old.buildInputs or []) ++ [pkgs.zstd pkgs.aws-lc];
         });
         whitelist.entries = [
           {
