@@ -95,7 +95,7 @@
 
   retention = ["--keep-daily 7" "--keep-weekly 4" "--keep-monthly 6"];
 
-  dispatcherBackupUnits = ["backup-vaultwarden" "postgresqlBackup-opennutrition" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
+  dispatcherBackupUnits = ["backup-vaultwarden" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
   dispatcherWatchedUnits =
     [
       "adguardhome"
@@ -113,7 +113,6 @@
       "navidrome"
       "opencloud"
       "opengym-api"
-      "opennutrition"
       "paperless-consumer"
       "paperless-web"
       "phpfpm-firefly-iii"
@@ -283,7 +282,6 @@ in {
     ./dispatcher-1d.nix
     # <<< p6-deploy:import <<<
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
-    ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the Gatus alert text, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
