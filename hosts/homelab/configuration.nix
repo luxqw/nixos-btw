@@ -112,7 +112,6 @@
       "karakeep-workers"
       "navidrome"
       "opencloud"
-      "opengym-api"
       "paperless-consumer"
       "paperless-web"
       "phpfpm-firefly-iii"
@@ -281,7 +280,6 @@ in {
     # >>> p6-deploy:import >>>
     ./dispatcher-1d.nix
     # <<< p6-deploy:import <<<
-    ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the Gatus alert text, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
