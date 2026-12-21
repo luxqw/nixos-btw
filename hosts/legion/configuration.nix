@@ -516,6 +516,8 @@ in {
       # the lines in the same commit (restic fails on a missing path).
       ".local/share/dispatcher/snapshots"
       ".local/state/dispatcher"
+      # Dumps of the docker volumes, made before docker went; same rule as above.
+      ".local/share/docker-volume-dumps-2026-12-22"
     ];
     # Path-anchored: a bare "*.lock" would also drop every Cargo.lock/flake.lock under Documents.
     exclude =
