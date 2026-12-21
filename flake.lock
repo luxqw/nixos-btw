@@ -545,16 +545,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797520465,
-        "narHash": "sha256-551Fszgy+c/uiY1vmx+ds6UQr5Fvs2pem0cIpThoWxs=",
+        "lastModified": 1796265809,
+        "narHash": "sha256-4MGfvzroMe/Y7cCrtqBABEk4xhHXtjj4NBXMq6Pi32k=",
         "ref": "refs/heads/master",
-        "rev": "b8f6b5d99ff8931528e5368d05941a33293852dd",
+        "rev": "c8cc341a502a448a891e6aac6a8e42bd098f6802",
         "shallow": true,
         "submodules": true,
         "type": "git",
         "url": "https://github.com/Pumpkin-MC/Pumpkin"
       },
       "original": {
+        "rev": "c8cc341a502a448a891e6aac6a8e42bd098f6802",
         "shallow": true,
         "submodules": true,
         "type": "git",

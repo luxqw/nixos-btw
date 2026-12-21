@@ -313,7 +313,8 @@ in {
   };
   systemd.services.nix-daemon.serviceConfig = {
     MemoryHigh = "9G";
-    MemoryMax = "11G"; # past this the build fails instead of crawling in swap
+    MemoryMax = "11G";
+    MemorySwapMax = "2G"; # past both the build fails instead of crawling in zram
     OOMPolicy = "continue";
     OOMScoreAdjust = 250; # a build dies before any service does; the daemon itself stays up
   };

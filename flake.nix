@@ -27,7 +27,9 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     pumpkin = {
-      url = "git+https://github.com/Pumpkin-MC/Pumpkin?shallow=1&submodules=1";
+      # Held at 0.2.2 (Minecraft 26.3): 0.3.0 refuses worlds of an older Minecraft version. To move on, upgrade the
+      # world with the official server (--forceUpgrade) first.
+      url = "git+https://github.com/Pumpkin-MC/Pumpkin?shallow=1&submodules=1&rev=c8cc341a502a448a891e6aac6a8e42bd098f6802";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     elyprismlauncher = {
