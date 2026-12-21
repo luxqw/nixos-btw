@@ -5,9 +5,10 @@
 # Names that must not become public (people, businesses, hosts) are rules too, but the list would publish them, so it is
 # not in the repo: <git dir>/info/gitleaks-private.toml, a gitleaks config with `[extend] useDefault = true` and one
 # [[rules]] per kind of name. No such file, no push.
+# It reads the commits' changes and, with the private rules, their messages. A push by URL ($1 is then the URL) counts too.
 remote=$1
-case "$remote" in
-  origin) ;;
+case "$remote $2" in
+  "origin "* | *github.com*) ;;
   *) exit 0 ;;
 esac
 zero=0000000000000000000000000000000000000000
@@ -30,12 +31,17 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
     range="$remote_sha..$local_sha"
   else
-    range="$local_sha --not --remotes=$remote"
+    range="$local_sha --not --remotes=origin"
   fi
   echo "pre-push: gitleaks on $range ($local_ref -> $remote_ref)" >&2
   if ! (cd "$top" && run_gitleaks git . -c "$rules" --log-opts="$range" --redact --no-banner --exit-code 1 -i "$top/.gitleaksignore"); then
     echo "pre-push: gitleaks found secrets or failed; push to $remote refused" >&2
     echo "pre-push: a real secret must leave the commits; a false positive goes into .gitleaksignore (fingerprint from the report)" >&2
+    exit 1
+  fi
+  # shellcheck disable=SC2086 # $range is several arguments
+  if ! git log --format='%an%n%B' $range | run_gitleaks stdin -c "$rules" --redact --no-banner --exit-code 1; then
+    echo "pre-push: gitleaks found a private name or a secret in a commit message, or failed; push to $remote refused" >&2
     exit 1
   fi
 done

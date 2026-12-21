@@ -1,5 +1,6 @@
 # Everything on this host that tells the owner's Telegram chat about a failure, in one shape (statusbot/send.go):
-#  - every system service: a top-level drop-in gives all of them OnFailure=notify-telegram@<unit>, so no unit has to ask;
+#  - every system service: a top-level drop-in gives all of them OnFailure=notify-telegram@<unit>, so no unit has to ask,
+#    and takes exit code 143 as a clean stop: some programs answer SIGTERM with it, and every restart would be a failure;
 #  - Gatus: the `custom` provider with the same wording (alerts are built by gatus-alert.nix);
 #  - `statusbot check`, daily: what no failure event reports (disks, SMART, stale backups, hand-placed units).
 # Not covered by the drop-in: user units, and units that keep out below.
@@ -18,7 +19,7 @@
   globalOnFailure = pkgs.runCommand "global-on-failure" {} ''
     d=$out/etc/systemd/system
     mkdir -p $d/service.d
-    printf '[Unit]\nOnFailure=notify-telegram@%%N.service\n' > $d/service.d/${dropIn}
+    printf '[Unit]\nOnFailure=notify-telegram@%%N.service\n\n[Service]\nSuccessExitStatus=143\n' > $d/service.d/${dropIn}
     for u in ${lib.escapeShellArgs (["notify-telegram@"] ++ cfg.exclude)}; do
       mkdir -p "$d/$u.service.d"
       touch "$d/$u.service.d/${dropIn}"
@@ -67,9 +68,13 @@ in {
         stamp=$RUNTIME_DIRECTORY/$unit
         exec 9>"$RUNTIME_DIRECTORY/.lock-$unit"
         flock 9
-        if [ -e "$stamp" ] && [ $(($(date +%s) - $(stat -c %Y -- "$stamp"))) -lt 3600 ]; then
-          echo "$unit: already told within the hour"
-          exit 0
+        if [ -e "$stamp" ]; then
+          age=$(($(date +%s) - $(stat -c %Y -- "$stamp")))
+          # a stamp from the future (the clock was set back) counts as old
+          if [ $age -ge 0 ] && [ $age -lt 3600 ]; then
+            echo "$unit: already told within the hour"
+            exit 0
+          fi
         fi
         # Set by systemd when one unit triggered this; empty for a start by hand.
         case ''${MONITOR_SERVICE_RESULT:-} in
@@ -78,6 +83,7 @@ in {
           timeout) why="не уложился во время" ;;
           oom-kill) why="не хватило памяти" ;;
           start-limit-hit) why="слишком много перезапусков" ;;
+          success) why="не запустился или упал при остановке, подробности в журнале" ;; # e.g. a failed dependency
           "") why="подробности в журнале" ;;
           *) why=$MONITOR_SERVICE_RESULT ;;
         esac
@@ -141,6 +147,8 @@ in {
         send-on-resolved = true;
       };
     };
+    # When a send fails, the custom provider logs the request URL with the token in it (the stock telegram provider hides it).
+    systemd.services.gatus.serviceConfig.LogFilterPatterns = "~/bot[0-9]+:";
     assertions = [
       {
         assertion = lib.all (e: lib.all (a: a.type == "custom" && a ? provider-override.body) (e.alerts or [])) (config.services.gatus.settings.endpoints or []);

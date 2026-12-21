@@ -47,6 +47,7 @@ package main
 // route that sends a second message, which is more than the digest is worth.
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -246,7 +247,7 @@ func digestWording(ps []problem) (wrong, stale []string) {
 	for _, p := range ps {
 		switch p.Kind {
 		case kindDisk:
-			wrong = append(wrong, "диск "+p.Name+" "+p.Detail)
+			wrong = append(wrong, "диск "+p.Name+" "+cmp.Or(p.Detail, "не читается"))
 		case kindSmartDown:
 			wrong = append(wrong, "SMART недоступен")
 		case kindBackup:

@@ -66,11 +66,9 @@ func (b *Bot) homelabProblems() []problem {
 		}
 	}
 	for _, d := range b.cfg.Disks {
-		var st syscall.Statfs_t
-		if syscall.Statfs(d, &st) != nil || st.Blocks == 0 {
-			continue
-		}
-		if used := 100 * (1 - float64(st.Bavail)/float64(st.Blocks)); used > 90 {
+		if used, err := diskUsed(d); err != nil {
+			out = append(out, problem{Kind: kindDisk, Name: d})
+		} else if used > 90 {
 			out = append(out, problem{kindDisk, d, fmt.Sprintf("%.0f%%", used)})
 		}
 	}
@@ -93,6 +91,28 @@ func (b *Bot) homelabProblems() []problem {
 		out = append(out, problem{kindBackup, c.name, why})
 	}
 	return out
+}
+
+// diskUsed is how full a configured disk is, in percent. A path that is not a mount point is an error: its disk is gone, and
+// statfs would answer for the root file system.
+var diskUsed = func(path string) (float64, error) {
+	if path != "/" {
+		var dir, parent syscall.Stat_t
+		if err := errors.Join(syscall.Stat(path, &dir), syscall.Stat(filepath.Dir(path), &parent)); err != nil {
+			return 0, err
+		}
+		if dir.Dev == parent.Dev {
+			return 0, fmt.Errorf("%s is not mounted", path)
+		}
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	if st.Blocks == 0 {
+		return 0, fmt.Errorf("%s has no size", path)
+	}
+	return 100 * (1 - float64(st.Bavail)/float64(st.Blocks)), nil
 }
 
 // handUnits lists the regular files under <home>/.config/systemd/user, at any depth (a drop-in sits one level down). Units
@@ -145,6 +165,9 @@ func (p problem) wording() (what, fact, next, label string) {
 	case kindGatusDown:
 		return "не отвечает Gatus", "проверки сайтов не идут", "`systemctl status gatus`", "Gatus"
 	case kindDisk:
+		if p.Detail == "" {
+			return "диск не читается", p.Name + " не смонтирован или не отвечает", "`findmnt " + p.Name + "`", "диск " + p.Name
+		}
 		return "диск почти полон", p.Name + " занят на " + p.Detail, "`sudo du -xhd1 " + p.Name + " | sort -h`", "место на " + p.Name
 	case kindSmartDown:
 		return "не отвечает Scrutiny", "здоровье дисков неизвестно", "`systemctl status scrutiny`", "Scrutiny"

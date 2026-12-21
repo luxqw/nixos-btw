@@ -99,8 +99,9 @@ func (m message) render() (text string, silent bool, err error) {
 // deliverBackoff is the wait before each retry: five attempts, under a minute in all, unless Telegram asks for longer.
 var deliverBackoff = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
 
-// maxRetryAfter bounds how long a 429 may hold the caller.
-const maxRetryAfter = 90 * time.Second
+// maxRetryAfter bounds how long a 429 may hold the caller: four of them must fit the 5 minutes of notify-telegram@, so that
+// its curl fallback still runs.
+const maxRetryAfter = 45 * time.Second
 
 // deliver sends m, retrying what may pass (no network, 5xx, 429). A refusal of the message itself is final.
 func (b *Bot) deliver(m message) error {

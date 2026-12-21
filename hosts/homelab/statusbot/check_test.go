@@ -186,6 +186,30 @@ func TestCheckDoesNotCallAnUnreadablePartRecovered(t *testing.T) {
 	expect(t, e.run(t), "✅ Снова в порядке · список юнитов")
 }
 
+func TestCheckDoesNotCallAVanishedDiskRecovered(t *testing.T) {
+	real := diskUsed
+	t.Cleanup(func() { diskUsed = real })
+	if _, err := real(t.TempDir()); err == nil {
+		t.Error("a directory that is no mount point passes for a disk")
+	}
+	if _, err := real("/nonexistent"); err == nil {
+		t.Error("a missing path passes for a disk")
+	}
+	e := newCheckEnv(t)
+	e.cfg.Disks = []string{"/srv"}
+	used, gone := 95.0, error(nil)
+	diskUsed = func(string) (float64, error) { return used, gone }
+	expect(t, e.run(t), "🟡 Внимание · диск почти полон\n▸ homelab — /srv занят на 95%\nДальше: <code>sudo du -xhd1 /srv | sort -h</code>")
+	gone = errors.New("gone")
+	expect(t, e.run(t)) // still the same problem: no recovery
+	used, gone = 40, nil
+	if got := e.run(t); len(got) != 1 || !strings.HasPrefix(got[0], "✅ Снова в порядке") {
+		t.Fatalf("no recovery: %q", got)
+	}
+	gone = errors.New("gone")
+	expect(t, e.run(t), "🟡 Внимание · диск не читается\n▸ homelab — /srv не смонтирован или не отвечает\nДальше: <code>findmnt /srv</code>")
+}
+
 func TestCheckRepeatsAFailedSend(t *testing.T) {
 	e := newCheckEnv(t)
 	e.units = []string{"a.service"}
