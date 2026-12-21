@@ -459,7 +459,14 @@ in {
     // lib.genAttrs ["syncthing-cert" "syncthing-key" "restic"] (name: {
       file = ../../secrets/legion + "/${name}.age";
       owner = "lux";
-    });
+    })
+    # legion-watch.nix's Telegram leg: the homelab bot's env file, bound here too (same file, same recipients).
+    // {
+      homelab-telegram = {
+        file = ../../secrets/homelab/telegram.age;
+        owner = "lux";
+      };
+    };
 
   services.syncthing = {
     enable = true;

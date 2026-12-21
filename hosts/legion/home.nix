@@ -305,7 +305,7 @@
     style=Fusion
   '';
 in {
-  imports = [inputs.t3-code-nix.homeModules.t3code];
+  imports = [inputs.t3-code-nix.homeModules.t3code ./legion-watch.nix];
 
   home.username = "lux";
   home.homeDirectory = "/home/lux";
