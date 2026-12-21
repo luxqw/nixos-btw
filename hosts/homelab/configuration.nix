@@ -250,7 +250,7 @@ in {
     daemonIOSchedClass = "idle";
   };
   systemd.services.nix-daemon.serviceConfig = {
-    MemoryHigh = "9G";
+    MemoryHigh = "10752M"; # 10.5G, close to the maximum: a build past it should fail soon, not stall under the throttle
     MemoryMax = "11G";
     MemorySwapMax = "2G"; # past both the build fails instead of crawling in zram
     OOMPolicy = "continue";
