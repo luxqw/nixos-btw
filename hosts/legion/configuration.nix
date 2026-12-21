@@ -780,7 +780,7 @@ in {
   ];
 
   users.users.lux = {
-    extraGroups = ["networkmanager" "wheel" "docker" "input" "video" "i2c" "lenovoctl" "wireshark"];
+    extraGroups = ["networkmanager" "wheel" "docker" "video" "i2c" "lenovoctl" "wireshark"];
     linger = true;
   };
 

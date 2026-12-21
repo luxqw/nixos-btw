@@ -562,61 +562,6 @@ in {
     };
   };
 
-  xdg.configFile."voxtype/config.toml".source = (pkgs.formats.toml {}).generate "voxtype.toml" {
-    state_file = "auto";
-    hotkey = {
-      enabled = true;
-      key = "RIGHTCTRL";
-      mode = "push_to_talk";
-    };
-    audio = {
-      device = "default";
-      max_duration_secs = 120;
-      pause_media = true;
-    };
-    whisper = {
-      model = "${pkgs.fetchurl {
-        url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin";
-        hash = "sha256-H8cPd0046xaZk6w5Huo1fvR8iHV+9y7llDh5t+jivGk=";
-      }}";
-      language = ["ru" "en"];
-      translate = false;
-      # Whisper copies the prompt's style; without it, it sometimes writes
-      # lowercase with no punctuation. A Russian-only prompt turns English into Russian.
-      initial_prompt = "Привет! Короче, посмотри конфиг NixOS и логи. Please check the repository, then tell me what happened.";
-      gpu_isolation = true;
-    };
-    output = {
-      # wtype drops Cyrillic keystrokes in Electron; paste is lossless.
-      # ctrl+shift+v pastes in foot and as plain text in Chromium.
-      mode = "paste";
-      paste_keys = "ctrl+shift+v";
-      restore_clipboard = true;
-      fallback_to_clipboard = true;
-      append_text = " ";
-      # Every notification may play a sound; the paste is the feedback.
-      notification.on_transcription = false;
-    };
-  };
-
-  systemd.user.services.voxtype = {
-    Unit = {
-      Description = "Voxtype push-to-talk dictation";
-      PartOf = ["graphical-session.target"];
-      After = ["graphical-session.target" "pipewire.service"];
-      X-Restart-Triggers = ["${config.xdg.configFile."voxtype/config.toml".source}"];
-    };
-    Service = {
-      ExecStart = "${lib.getExe pkgs.voxtype-vulkan} -q daemon";
-      # The recording indicator: the nixpkgs package has voxtype-osd-quickshell
-      # but not the QML it loads (quickshell/ in the source); qs is DMS's.
-      Environment = ["VOXTYPE_OSD_QML_PATH=${pkgs.voxtype-vulkan.src}/quickshell"];
-      Restart = "on-failure";
-      RestartSec = 5;
-    };
-    Install.WantedBy = ["graphical-session.target"];
-  };
-
   # One notification after 55 minutes of continuous activity (ext-idle-notify, which niri serves): 1 idle minute stops
   # the count, 5 start it over. `life-break pause` silences it until 04:00, at least 4 hours. Nothing about activity is
   # logged. Rollback: systemctl --user stop life-break (until the next login), or revert and switch.
@@ -1121,9 +1066,6 @@ in {
       system = pkgs.stdenv.hostPlatform.system;
 
       apps = [
-        # The voxtype CLI, and voxtype-audio-bridge, which the OSD finds on PATH
-        # for its level meter and waveform.
-        voxtype-vulkan
         chromium
         inputs.zen-browser.packages.${system}.default
         telegram-desktop
