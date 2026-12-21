@@ -373,7 +373,8 @@ in {
       sshKey = "/home/lux/.ssh/id_ed25519";
       protocol = "ssh-ng";
       system = "x86_64-linux";
-      maxJobs = 6;
+      # One at a time: parallel builds ran homelab out of memory.
+      maxJobs = 1;
       speedFactor = 2;
       supportedFeatures = ["nixos-test" "benchmark" "big-parallel" "kvm"];
     }
