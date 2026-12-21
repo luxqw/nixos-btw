@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 )
 
 type message struct {
@@ -39,6 +40,11 @@ var levels = map[string]struct {
 	"ok":   {"✅ Снова в порядке", true},
 	"info": {"ℹ️ К сведению", true},
 }
+
+// maxMessageChars is Telegram's limit for one message, in UTF-16 units of the text after its tags are parsed.
+const maxMessageChars = 4096
+
+func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
 // Caps in UTF-16 units of the visible text, per part: together with the head and the markers they stay under maxMessageChars,
 // so the message never has to be cut after it became HTML.
@@ -117,7 +123,7 @@ func (b *Bot) deliver(m message) error {
 		"disable_notification": {strconv.FormatBool(silent)},
 	}
 	for i := 0; ; i++ {
-		err = b.api("sendMessage", form, nil)
+		err = b.api("sendMessage", form)
 		if err == nil || i >= len(deliverBackoff) {
 			return err
 		}

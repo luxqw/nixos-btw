@@ -106,7 +106,7 @@ in {
       };
     };
 
-    # After the backup window (offsite starts at 04:30). The 10:00 digest does not know about it and is not changed by it.
+    # After the backup window (offsite starts at 04:30).
     systemd.services.statusbot-check = {
       description = "Tell Telegram about new homelab problems and their recovery";
       startAt = "06:30";

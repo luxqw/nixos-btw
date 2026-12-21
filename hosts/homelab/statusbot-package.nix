@@ -1,4 +1,4 @@
-# statusbot (./statusbot): the bot itself and `statusbot send`, the one send path of the host's scripts and units.
+# statusbot (./statusbot): `statusbot check` and `statusbot send`, the one send path of the host's scripts and units.
 {pkgs}:
 pkgs.buildGoModule {
   pname = "statusbot";

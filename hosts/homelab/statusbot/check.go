@@ -44,7 +44,7 @@ type problem struct {
 
 func (p problem) key() string { return string(p.Kind) + ":" + p.Name }
 
-// homelabProblems is everything the digest and the check know how to find, empty when all is fine.
+// homelabProblems is everything the check knows how to find, empty when all is fine.
 func (b *Bot) homelabProblems() []problem {
 	var out []problem
 	list := failedUnits
@@ -72,7 +72,7 @@ func (b *Bot) homelabProblems() []problem {
 			out = append(out, problem{kindDisk, d, fmt.Sprintf("%.0f%%", used)})
 		}
 	}
-	if _, failing, err := b.smartSummary(); err != nil {
+	if failing, err := b.smartFailing(); err != nil {
 		out = append(out, problem{Kind: kindSmartDown})
 	} else {
 		slices.Sort(failing)

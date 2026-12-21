@@ -128,16 +128,6 @@
 
   statusbotInbox = "/var/lib/statusbot-inbox";
 
-  statusbot = import ./statusbot-package.nix {inherit pkgs;};
-
-  # The contract check: the same sources, but its go test reads the dispatcher input's golden /bot answers
-  # (contract_test.go). It lives in system.checks, so a lock bump that breaks the contract fails the system build, while
-  # the statusbot binary above never references the input and does not rebuild or restart on a dispatcher bump.
-  statusbotContract = statusbot.overrideAttrs (old: {
-    pname = "statusbot-contract";
-    preCheck = (old.preCheck or "") + "export DISPATCHER_GOLDEN_DIR=${inputs.dispatcher}/tests/golden/bot\n";
-  });
-
   pumpkin = {
     port = 41565;
     hostAddress = "10.233.1.1";
@@ -1379,11 +1369,6 @@ in {
   systemd.timers.restore-test.timerConfig.Persistent = true;
 
   environment.etc."statusbot.json".text = builtins.toJSON {
-    # >>> p6-deploy:statusbot-approvals >>>
-    approvals = {
-      botUrl = "http://127.0.0.1:${toString config.services.dispatcher-gateway.approval.botPort}";
-    };
-    # <<< p6-deploy:statusbot-approvals <<<
     passwordFile = config.age.secrets.restic.path;
     repos = {
       local = {
@@ -1441,63 +1426,12 @@ in {
         copies = 2;
       }
     ];
-    backupUnits = dispatcherBackupUnits;
-    services = dispatcherWatchedUnits;
     disks = ["/" "/srv"];
     gatus = loopback ports.gatus;
     scrutiny = loopback ports.scrutiny;
-    flakeLock = "https://raw.githubusercontent.com/luxqw/nixos-btw/main/flake.lock";
     maxAgeHours = 36;
     notifyStampDir = "/run/notify-telegram";
     userHomes = lib.mapAttrsToList (_: u: u.home) (lib.filterAttrs (_: u: u.isNormalUser || u.name == "root") config.users.users);
-  };
-
-  systemd.services.statusbot = {
-    description = "Telegram status bot";
-    wantedBy = ["multi-user.target"];
-    wants = ["network-online.target"];
-    after = ["network-online.target"];
-    path = [pkgs.restic pkgs.openssh config.systemd.package];
-    environment.RESTIC_CACHE_DIR = "/var/cache/statusbot";
-    restartTriggers = [config.environment.etc."statusbot.json".source];
-    serviceConfig = {
-      ExecStart = "${statusbot}/bin/statusbot serve /etc/statusbot.json";
-      EnvironmentFile = config.age.secrets.telegram.path;
-      CacheDirectory = "statusbot";
-      Restart = "always";
-      RestartSec = 10;
-    };
-  };
-
-  systemd.services.statusbot-digest = {
-    description = "Morning digest from the status bot";
-    startAt = "10:00";
-    path = [pkgs.restic pkgs.openssh config.systemd.package];
-    environment.RESTIC_CACHE_DIR = "/var/cache/statusbot";
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${statusbot}/bin/statusbot digest /etc/statusbot.json";
-      EnvironmentFile = config.age.secrets.telegram.path;
-      CacheDirectory = "statusbot";
-      TimeoutStartSec = "5min";
-    };
-  };
-  # A homelab that was down at 10:00 and is up before 13:00 sends the digest once on boot (statusbot only sends inside
-  # 09:00-13:00 Belgrade and at most once a Belgrade day, so a later catch-up or a second run is a logged no-op).
-  systemd.timers.statusbot-digest.timerConfig.Persistent = true;
-
-  # Owner questions (dispatcher T2.4c): the 18:00 batch. The same statusbot, user and Telegram env as the digest; it asks
-  # the dispatcher gateway for the open questions and sends one message with option buttons, or nothing when none are
-  # open. Urgent questions do not wait for it: the serve loop polls for them.
-  systemd.services.statusbot-questions = {
-    description = "Owner questions from the status bot (evening batch)";
-    startAt = "18:00";
-    serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${statusbot}/bin/statusbot questions /etc/statusbot.json";
-      EnvironmentFile = config.age.secrets.telegram.path;
-      TimeoutStartSec = "5min";
-    };
   };
 
   systemd.tmpfiles.settings."10-statusbot".${statusbotInbox}.d = {
@@ -1651,7 +1585,4 @@ in {
   };
 
   system.stateVersion = "26.11";
-
-  # statusbot reads the input's golden /bot answers, and the input's own bot-golden check proves they match its code.
-  system.checks = [statusbotContract inputs.dispatcher.checks.${pkgs.stdenv.hostPlatform.system}.bot-golden];
 }

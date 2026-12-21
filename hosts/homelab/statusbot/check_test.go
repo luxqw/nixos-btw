@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,8 +118,8 @@ func TestCheckLeavesDownEndpointsToGatus(t *testing.T) {
 	e := newCheckEnv(t)
 	e.endpoints = `[{"name":"site","results":[{"success":false}]}]`
 	expect(t, e.run(t))
-	if wrong, _ := digestWording(e.homelabProblems()); strings.Join(wrong, ";") != "не отвечает: site" {
-		t.Fatalf("the digest lost the endpoint: %q", wrong)
+	if !slices.Contains(e.homelabProblems(), problem{Kind: kindEndpoint, Name: "site"}) {
+		t.Error("homelabProblems does not list the endpoint")
 	}
 }
 
@@ -219,5 +220,40 @@ func TestCheckRepeatsAFailedSend(t *testing.T) {
 	}
 	if got := e.run(t); len(got) != 1 {
 		t.Fatalf("the problem was lost: %q", got)
+	}
+}
+
+func TestBackupClasses(t *testing.T) {
+	beat := func(age time.Duration) string {
+		p := filepath.Join(t.TempDir(), "beat")
+		if err := os.WriteFile(p, []byte(strconv.FormatInt(time.Now().Add(-age).Unix(), 10)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	b := &Bot{cfg: Config{MaxAgeHours: 36, Repos: map[string]Repo{
+		"disk":  {Medium: "hdd", Heartbeat: beat(time.Hour)},
+		"away":  {Medium: "offsite", Heartbeat: beat(time.Hour)},
+		"old":   {Medium: "offsite", Heartbeat: beat(72 * time.Hour)},
+		"never": {Medium: "offsite", Heartbeat: "/nonexistent/beat"},
+	}}}
+	for _, tc := range []struct {
+		name  string
+		class Class
+		ok    bool
+		bad   string
+	}{
+		{"three copies, one offsite", Class{Live: "nvme", Repos: []string{"disk", "away"}}, true, ""},
+		{"two copies are too few", Class{Live: "nvme", Repos: []string{"away"}}, false, ""},
+		{"unless two are enough", Class{Live: "nvme", Repos: []string{"away"}, Copies: 2}, true, ""},
+		{"nothing offsite", Class{Live: "nvme", Repos: []string{"disk"}, Copies: 2}, false, ""},
+		{"too old", Class{Live: "nvme", Repos: []string{"disk", "old"}}, false, "old: 3 дн"},
+		{"never reported", Class{Live: "nvme", Repos: []string{"disk", "never"}}, false, "never: ни разу не отчитался"},
+		{"not configured", Class{Live: "nvme", Repos: []string{"disk", "gone"}}, false, "gone: не настроен"},
+	} {
+		b.cfg.Classes = []Class{tc.class}
+		if got := b.backupClasses()[0]; got.ok != tc.ok || strings.Join(got.bad, ";") != tc.bad {
+			t.Errorf("%s: ok=%v bad=%v", tc.name, got.ok, got.bad)
+		}
 	}
 }
