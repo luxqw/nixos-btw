@@ -1317,119 +1317,120 @@ in {
     };
   };
 
-  home.packages = lib.mkBefore (with pkgs; let
-    system = pkgs.stdenv.hostPlatform.system;
+  home.packages = lib.mkBefore (with pkgs;
+    let
+      system = pkgs.stdenv.hostPlatform.system;
 
-    apps = [
-      # The voxtype CLI, and voxtype-audio-bridge, which the OSD finds on PATH
-      # for its level meter and waveform.
-      voxtype-vulkan
-      chromium
-      inputs.zen-browser.packages.${system}.default
-      telegram-desktop
-      discordFixed
-      (callPackage ./discord-phoenix {})
-      obsidian
-      obsidian-plugins
-      onlyoffice-desktopeditors
-      bitwarden-cli
-      super-productivity
-      localsend
-      qbittorrent
-      mpv
-      imv
-      thunar
-      file-roller
-      zed-editor
-      dbeaver-bin
-      (writeTextDir "share/mime/packages/go-mod.xml" ''
-        <?xml version="1.0" encoding="UTF-8"?>
-        <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-          <mime-type type="text/x-go-mod">
-            <comment>Go module file</comment>
-            <sub-class-of type="text/plain"/>
-            <glob pattern="go.mod"/>
-            <glob pattern="go.sum"/>
-            <glob pattern="go.work"/>
-          </mime-type>
-        </mime-info>
-      '')
-    ];
+      apps = [
+        # The voxtype CLI, and voxtype-audio-bridge, which the OSD finds on PATH
+        # for its level meter and waveform.
+        voxtype-vulkan
+        chromium
+        inputs.zen-browser.packages.${system}.default
+        telegram-desktop
+        discordFixed
+        (callPackage ./discord-phoenix {})
+        obsidian
+        obsidian-plugins
+        onlyoffice-desktopeditors
+        bitwarden-cli
+        super-productivity
+        localsend
+        qbittorrent
+        mpv
+        imv
+        thunar
+        file-roller
+        zed-editor
+        dbeaver-bin
+        (writeTextDir "share/mime/packages/go-mod.xml" ''
+          <?xml version="1.0" encoding="UTF-8"?>
+          <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+            <mime-type type="text/x-go-mod">
+              <comment>Go module file</comment>
+              <sub-class-of type="text/plain"/>
+              <glob pattern="go.mod"/>
+              <glob pattern="go.sum"/>
+              <glob pattern="go.work"/>
+            </mime-type>
+          </mime-info>
+        '')
+      ];
 
-    games = [
-      protonup-qt
-      inputs.elyprismlauncher.packages.${system}.default
-    ];
+      games = [
+        protonup-qt
+        inputs.elyprismlauncher.packages.${system}.default
+      ];
 
-    cli = [
-      shellcheck
-      shfmt
-      ripgrep
-      fd
-      bat
-      eza
-      jq
-      btop
-      dust
-      nitch
-      wget
-      zip
-      unzip
-      openssl
-      exiftool
-      ffmpeg
-      imagemagick
-      yt-dlp
-      wl-clipboard
-      grim
-      slurp
-      zellij
-      zellij-pick
-      zellij-scratch
-      torrent-add
-      deploy-homelab
-      deploy-homelab-pw
-      tealdeer
-      delta
-      restic
-      yubikey-manager
-      keyhints
-      life-break
-      sp-sync
-      wtype
-      inputs.clin.packages.${system}.default
-    ];
+      cli = [
+        shellcheck
+        shfmt
+        ripgrep
+        fd
+        bat
+        eza
+        jq
+        btop
+        dust
+        nitch
+        wget
+        zip
+        unzip
+        openssl
+        exiftool
+        ffmpeg
+        imagemagick
+        yt-dlp
+        wl-clipboard
+        grim
+        slurp
+        zellij
+        zellij-pick
+        zellij-scratch
+        torrent-add
+        deploy-homelab
+        deploy-homelab-pw
+        tealdeer
+        delta
+        restic
+        yubikey-manager
+        keyhints
+        life-break
+        sp-sync
+        wtype
+        inputs.clin.packages.${system}.default
+      ];
 
-    network = [
-      dnsutils
-      mtr
-      tcpdump
-      traceroute
-    ];
+      network = [
+        dnsutils
+        mtr
+        tcpdump
+        traceroute
+      ];
 
-    dev = [
-      go
-      gopls
-      goimports
-      nodejs_22
-      gcc
-      gh
-      alejandra
-      stylua
-      lua-language-server
-      marksman
-      markdownlint-cli2
-      gofumpt
-      golangci-lint
-      statix
-      vscode-langservers-extracted
-      yaml-language-server
-    ];
+      dev = [
+        go
+        gopls
+        goimports
+        nodejs_22
+        gcc
+        gh
+        alejandra
+        stylua
+        lua-language-server
+        marksman
+        markdownlint-cli2
+        gofumpt
+        golangci-lint
+        statix
+        vscode-langservers-extracted
+        yaml-language-server
+      ];
 
-    theming = [
-      adwaita-icon-theme
-      gnome-themes-extra
-    ];
-  in
-    apps ++ games ++ cli ++ network ++ dev ++ theming);
+      theming = [
+        adwaita-icon-theme
+        gnome-themes-extra
+      ];
+    in
+      apps ++ games ++ cli ++ network ++ dev ++ theming);
 }
