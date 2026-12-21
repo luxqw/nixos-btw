@@ -41,6 +41,8 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
+    # Modules of both hosts that stay out of this public repo, with their secrets: a private bare repo on homelab.
+    nixos-private.url = "git+ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/nixos-private.git?ref=main";
   };
 
   outputs = inputs @ {

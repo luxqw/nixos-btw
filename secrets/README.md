@@ -3,7 +3,8 @@
 `wg/` holds the laptop's tunnel configs, `legion/` its other secrets, both
 encrypted to `lux`. `homelab/` holds the server's secrets, encrypted to both
 `lux` and homelab's host key — `secrets.nix` derives the rules for every
-directory from its contents.
+directory from its contents. The secrets of the modules in the private
+`nixos-private` flake input live there.
 
 ## Tunnels
 
@@ -17,8 +18,8 @@ tunnels is derived from `wg/`.
 tunnel list                 # what exists and what is up
 tunnel up|down|restart work
 tunnel add work ~/work.conf # encrypt a new config
-tunnel edit work           # $EDITOR on the decrypted config
-tunnel show work           # print it
+tunnel edit work            # $EDITOR on the decrypted config
+tunnel show work            # print it
 tunnel rm work
 ```
 

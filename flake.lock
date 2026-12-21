@@ -316,6 +316,22 @@
         "type": "github"
       }
     },
+    "nixos-private": {
+      "locked": {
+        "lastModified": 1797896919,
+        "narHash": "sha256-zC0wzpsNDd97IyqZnwiy4hABLuR/TpPyF5RopU4lfFQ=",
+        "ref": "main",
+        "rev": "c812318428a1210057b2aa7f941c9ee267b56394",
+        "revCount": 3,
+        "type": "git",
+        "url": "ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/nixos-private.git"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/nixos-private.git"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797493581,
@@ -481,6 +497,7 @@
         "dux-shell": "dux-shell",
         "elyprismlauncher": "elyprismlauncher",
         "home-manager": "home-manager",
+        "nixos-private": "nixos-private",
         "nixpkgs": "nixpkgs_3",
         "pumpkin": "pumpkin",
         "t3-code-nix": "t3-code-nix",

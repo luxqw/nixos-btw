@@ -194,7 +194,11 @@
     style=Fusion
   '';
 in {
-  imports = [inputs.t3-code-nix.homeModules.t3code ./legion-watch.nix];
+  imports = [
+    inputs.t3-code-nix.homeModules.t3code
+    ./legion-watch.nix
+    inputs.nixos-private.homeModules.legion # user units that stay out of the public repo
+  ];
 
   home.username = "lux";
   home.homeDirectory = "/home/lux";

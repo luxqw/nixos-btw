@@ -53,7 +53,7 @@
     scrutiny = 8081;
     syncthing = 8384;
     t3code = 3773; # the t3auto server (nixos-private), loopback only
-    telegram-mcp = 8765; # hosts/homelab/telegram-mcp.nix, loopback only (listens once Telegram is connected)
+    telegram-mcp = 8765; # in nixos-private, loopback only (listens once Telegram is connected)
     torrserver = 8091;
     vaultwarden = 8222;
     webdav = 6065;
@@ -234,6 +234,7 @@ in {
     ./hardware-configuration.nix
     ./disko.nix
     ../../modules/agent-nix-trust.nix
+    inputs.nixos-private.nixosModules.homelab # modules that stay out of the public repo
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the Gatus alert text, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
