@@ -342,6 +342,8 @@ in {
 
   networking.hostName = "legion";
   networking.networkmanager.enable = true;
+  # Wi-Fi power save made idle gateway ping spike to 118 ms (avg 20 ms vs 15 ms under load).
+  networking.networkmanager.wifi.powersave = false;
   # The phone on the home LAN: LocalSend (53317, UDP for discovery) and T3 Code's
   # network access (3773). Physical links only, not the tunnels.
   networking.firewall.interfaces = lib.genAttrs ["wlp4s0" "eno1"] (_: {
