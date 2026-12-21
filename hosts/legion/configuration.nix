@@ -511,6 +511,7 @@ in {
       ".config/dms"
       ".local/state/dms"
       ".agents"
+      ".t3/scratch"
       # The retired dispatcher's data, an archive now. Nothing recreates these two directories: when they move, drop
       # the lines in the same commit (restic fails on a missing path).
       ".local/share/dispatcher/snapshots"
@@ -522,6 +523,7 @@ in {
       ++ [
         "/home/lux/.local/state/dispatcher/*.lock"
         "/home/lux/.local/state/dispatcher/test-python-env"
+        "/home/lux/.t3/scratch/**/.playwright-mcp"
       ];
     timerConfig = {
       OnCalendar = "daily";
@@ -560,6 +562,14 @@ in {
     group = "users";
     mode = "0755";
   };
+  systemd.tmpfiles.settings."10-t3-scratch" = lib.genAttrs ["/home/lux/.t3" "/home/lux/.t3/scratch"] (_: {
+    d = {
+      user = "lux";
+      group = "users";
+      mode = "0755";
+    };
+  });
+
   systemd.services.photos-backup = {
     description = "Copy homelab's photo backup repository";
     path = [pkgs.rsync pkgs.openssh];

@@ -242,47 +242,7 @@
   snapshot = pkgs.writeShellApplication {
     name = "t3-db-snapshot";
     runtimeInputs = with pkgs; [coreutils openssh sqlite zstd];
-    text = ''
-      db=''${T3_DB:-${home}/.t3/userdata/statev2.sqlite}
-      target=''${SNAP_SSH_TARGET:-homelab}
-      keep=''${SNAP_KEEP:-7}
-      name=statev2-$(date +%Y%m%dT%H%M%S).sql.zst
-      # shellcheck disable=SC2206
-      ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ForwardAgent=no ''${SNAP_SSH_OPTS:-})
-
-      qc=$(nice -n 10 sqlite3 -readonly "$db" 'PRAGMA quick_check' | head -n 1)
-      if [ "$qc" != ok ]; then
-        echo "t3-db-snapshot: quick_check says '$qc', aborting" >&2
-        exit 1
-      fi
-
-      ok=0
-      cleanup_remote() {
-        if [ "$ok" != 1 ]; then
-          # shellcheck disable=SC2029
-          ssh "''${ssh_opts[@]}" "$target" "rm -f ~/backups/t3/$name.part" || true
-        fi
-      }
-      trap cleanup_remote EXIT
-
-      # Drop leftovers of earlier failed runs, then stream one read transaction:
-      # no local copy of the 3+ GB DB is written.
-      # shellcheck disable=SC2029
-      ssh "''${ssh_opts[@]}" "$target" "umask 077; mkdir -p ~/backups/t3 && find ~/backups/t3 -name '*.part' -delete"
-      # shellcheck disable=SC2029
-      nice -n 10 sqlite3 -readonly "$db" .dump | nice -n 10 zstd -T0 -3 -q \
-        | ssh "''${ssh_opts[@]}" "$target" "umask 077; cat > ~/backups/t3/$name.part"
-
-      # Verify on the far side (valid zstd, dump ends with COMMIT;), publish atomically,
-      # and only then prune to the newest $keep.
-      # shellcheck disable=SC2029
-      ssh "''${ssh_opts[@]}" "$target" "cd ~/backups/t3 && zstd -tq $name.part \
-        && zstd -dcq $name.part | tail -n 1 | grep -qx 'COMMIT;' && mv $name.part $name \
-        && ls -1 statev2-*.sql.zst | sort -r | tail -n +$((keep + 1)) | xargs -r rm -- \
-        && ls -1 statev2-*.sql.zst | wc -l && ls -l $name"
-      ok=1
-      echo "t3-db-snapshot: wrote $target:backups/t3/$name"
-    '';
+    text = builtins.readFile ./t3-db-snapshot.sh;
   };
 in {
   imports = [./agent-switch.nix];
