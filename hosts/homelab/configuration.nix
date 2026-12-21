@@ -129,12 +129,7 @@
 
   statusbotInbox = "/var/lib/statusbot-inbox";
 
-  statusbot = pkgs.buildGoModule {
-    pname = "statusbot";
-    version = "1";
-    src = ./statusbot;
-    vendorHash = null;
-  };
+  statusbot = import ./statusbot-package.nix {inherit pkgs;};
 
   # The contract check: the same sources, but its go test reads the dispatcher input's golden /bot answers
   # (contract_test.go). It lives in system.checks, so a lock bump that breaks the contract fails the system build, while
@@ -287,6 +282,7 @@ in {
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./approved-deploy-probe.nix # 4.4 acceptance A1: /etc/approved-deploy-probe
+    ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
   ];
 
@@ -1173,6 +1169,8 @@ in {
   # git-upload-pack from the login PATH here. It used to come from lux's imperative nix profile.
   environment.systemPackages = [disc pkgs.git];
 
+  # disc.sh tells every outcome itself, errors included.
+  services.telegram-notify.exclude = ["disc@"];
   systemd.services."disc@" = {
     description = "Rip or burn the disc in %I";
     unitConfig.RequiresMountsFor = [media music];
@@ -1351,45 +1349,11 @@ in {
     };
   };
 
-  systemd.services."notify-telegram@" = {
-    description = "Tell Telegram that %i failed";
-    path = [pkgs.curl];
-    scriptArgs = "%i";
-    # Russian, parse_mode=HTML: a bold header and the command in <code>. A unit name has no <, > or &, so $1 needs
-    # no HTML escaping.
-    script = ''
-      curl -sf -o /dev/null "https://api.telegram.org/bot$TELEGRAM_TOKEN/sendMessage" \
-        -d chat_id="$TELEGRAM_CHAT_ID" -d parse_mode=HTML \
-        --data-urlencode text="❌ <b>Сбой на homelab: $1</b>"$'\n'"<code>journalctl -u $1</code>"
-    '';
-    serviceConfig = {
-      Type = "oneshot";
-      EnvironmentFile = config.age.secrets.telegram.path;
-    };
-  };
   # /srv is nofail: without it a job would back up (or initialise a repo in) an empty mount point.
-  systemd.services.restic-backups-local.unitConfig = {
-    OnFailure = ["notify-telegram@%N.service"];
-    RequiresMountsFor = ["/srv"];
-  };
-  systemd.services.restic-backups-photos.unitConfig = {
-    OnFailure = ["notify-telegram@%N.service"];
-    RequiresMountsFor = ["/srv"];
-  };
-  systemd.services.restic-backups-files.unitConfig = {
-    OnFailure = ["notify-telegram@%N.service"];
-    RequiresMountsFor = ["/srv"];
-  };
-  systemd.services.restic-backups-offsite.unitConfig = {
-    OnFailure = ["notify-telegram@%N.service"];
-    RequiresMountsFor = ["/srv"];
-  };
-  systemd.services.backup-vaultwarden.unitConfig.OnFailure = ["notify-telegram@%N.service"];
-  systemd.services.paperless-exporter.unitConfig.OnFailure = lib.mkAfter ["notify-telegram@%N.service"];
-  systemd.services.btrbk-local.unitConfig.OnFailure = ["notify-telegram@%N.service"];
-  systemd.services.statusbot-digest.unitConfig.OnFailure = ["notify-telegram@%N.service"];
-  systemd.services.statusbot-questions.unitConfig.OnFailure = ["notify-telegram@%N.service"];
-  systemd.services.scrutiny-collector.unitConfig.OnFailure = ["notify-telegram@%N.service"];
+  systemd.services.restic-backups-local.unitConfig.RequiresMountsFor = ["/srv"];
+  systemd.services.restic-backups-photos.unitConfig.RequiresMountsFor = ["/srv"];
+  systemd.services.restic-backups-files.unitConfig.RequiresMountsFor = ["/srv"];
+  systemd.services.restic-backups-offsite.unitConfig.RequiresMountsFor = ["/srv"];
 
   # Restores the newest offsite copy of Vaultwarden's database and opens it, so a
   # backup that can't be restored shows up here and not on the day it's needed.
@@ -1403,7 +1367,6 @@ in {
       RESTIC_REPOSITORY = "sftp:storagebox:restic";
       RESTIC_PASSWORD_FILE = config.age.secrets.restic.path;
     };
-    unitConfig.OnFailure = ["notify-telegram@%N.service"];
     script = ''
       dir=$(mktemp -d)
       trap 'rm -rf "$dir"' EXIT
@@ -1495,6 +1458,8 @@ in {
     scrutiny = loopback ports.scrutiny;
     flakeLock = "https://raw.githubusercontent.com/luxqw/nixos-btw/main/flake.lock";
     maxAgeHours = 36;
+    notifyStampDir = "/run/notify-telegram";
+    userHomes = lib.mapAttrsToList (_: u: u.home) (lib.filterAttrs (_: u: u.isNormalUser || u.name == "root") config.users.users);
   };
 
   systemd.services.statusbot = {
@@ -1659,7 +1624,6 @@ in {
     wants = ["network-online.target"];
     after = ["network-online.target"];
     path = [config.virtualisation.podman.package config.systemd.package];
-    unitConfig.OnFailure = ["notify-telegram@%N.service"];
     # A switch must never restart (and wait on) a running build; the timer picks up a new rev.
     restartIfChanged = false;
     script = ''

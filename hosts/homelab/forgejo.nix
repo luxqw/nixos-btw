@@ -44,7 +44,6 @@ in {
       interval = "02:30";
     };
   };
-  systemd.services.forgejo-dump.unitConfig.OnFailure = ["notify-telegram@%N.service"];
 
   # T3 P1.2 without sudo: the admin user `lux` exists from the first start, with a random password that is never stored
   # or shown (a web login, if ever wanted: `forgejo admin user change-password`). The address is a placeholder (no

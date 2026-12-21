@@ -251,7 +251,6 @@ in
       };
       # A night missed while the host was down runs at the next boot.
       systemd.timers."postgresqlBackup-${user}".timerConfig.Persistent = true;
-      systemd.services."postgresqlBackup-${user}".unitConfig.OnFailure = ["notify-telegram@%N.service"];
     }
 
     (lib.mkIf (stage >= 2) {
