@@ -304,16 +304,21 @@ in {
   ];
 
   # Deploys build here, next to the services. On 2026-12-21 one rustc took 7 GB while ffmpeg and a test suite ran, and
-  # the kernel killed the build: fewer jobs, lower priority, and a soft memory ceiling for everything nix builds.
+  # the kernel killed the build: one job at a time, lower priority, and a memory ceiling for everything nix builds.
   nix = {
     settings = {
-      max-jobs = 2;
+      max-jobs = 1;
       cores = 6;
     };
     daemonCPUSchedPolicy = "batch";
     daemonIOSchedClass = "idle";
   };
-  systemd.services.nix-daemon.serviceConfig.MemoryHigh = "10G";
+  systemd.services.nix-daemon.serviceConfig = {
+    MemoryHigh = "9G";
+    MemoryMax = "11G"; # past this the build fails instead of crawling in swap
+    OOMPolicy = "continue";
+    OOMScoreAdjust = 250; # a build dies before any service does; the daemon itself stays up
+  };
 
   approvedDeploy.lanAddress = lanIp;
 
