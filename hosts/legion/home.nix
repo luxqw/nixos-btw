@@ -1085,6 +1085,7 @@ in {
         nodejs_22
         gcc
         gh
+        forgejo-cli
         alejandra
         stylua
         lua-language-server
