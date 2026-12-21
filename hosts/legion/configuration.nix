@@ -170,13 +170,6 @@ in {
     ../../modules/agent-nix-trust.nix
   ];
 
-  # work-bridge and the SSH tunnel to the dispatcher gateway on homelab. Kept here, not in home.nix.
-  home-manager.users.lux = {
-    imports = [inputs.dispatcher.homeModules.bridge];
-    services.dispatcher-bridge.enable = true;
-    services.dispatcher-bridge.package = inputs.dispatcher.packages.${pkgs.stdenv.hostPlatform.system}.dispatcher-browser;
-  };
-
   boot.loader.systemd-boot.enable = true;
   # The ESP is 200M and shared with Windows (~35M), so keep few generations and small initrds.
   boot.loader.systemd-boot.configurationLimit = 3;
@@ -516,6 +509,8 @@ in {
       ".config/dms"
       ".local/state/dms"
       ".agents"
+      # The retired dispatcher's data, an archive now. Nothing recreates these two directories: when they move, drop
+      # the lines in the same commit (restic fails on a missing path).
       ".local/share/dispatcher/snapshots"
       ".local/state/dispatcher"
     ];
@@ -563,19 +558,6 @@ in {
     group = "users";
     mode = "0755";
   };
-  # registry snapshots (dispatcher `work snapshot`, daily timer); must exist before restic runs.
-  systemd.tmpfiles.settings."10-dispatcher-snapshots"."/home/lux/.local/share/dispatcher/snapshots".d = {
-    user = "lux";
-    group = "users";
-    mode = "0700";
-  };
-  # dispatcher machine-local state (questions, notices, sp-outbox); backed up by restic `laptop`.
-  systemd.tmpfiles.settings."10-dispatcher-state"."/home/lux/.local/state/dispatcher".d = {
-    user = "lux";
-    group = "users";
-    mode = "0755";
-  };
-
   systemd.services.photos-backup = {
     description = "Copy homelab's photo backup repository";
     path = [pkgs.rsync pkgs.openssh];

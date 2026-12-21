@@ -1,4 +1,4 @@
-# T3 Code: the release pin (./t3code-nightly.nix) and the server build, shared so legion (the client, sp-sync's `t3`) and
+# T3 Code: the release pin (./t3code-nightly.nix) and the server build, shared so legion (the client) and
 # homelab (the t3auto server, nixos-private) always run one build.
 {
   pkgs,

@@ -8,13 +8,6 @@
   t3 = import ../common/t3code.nix {inherit pkgs inputs;};
   inherit (t3) t3Pkgs;
   t3Release = t3.release;
-  # The deployed dispatcher CLI (the study timers below call it by its store path). It must be the `dispatcher-browser`
-  # package, the one services.dispatcher-bridge uses (configuration.nix): only its `work` wrapper sets
-  # DISPATCHER_PLAYWRIGHT_MCP / DISPATCHER_PLAYWRIGHT_BROWSERS, which the agent browser (`work browser mcp`, started by
-  # `work study collect`) needs. The `default` package has no Playwright. The assert fails the evaluation if the attribute
-  # ever points at another package.
-  dispatcherBrowser = inputs.dispatcher.packages.${pkgs.stdenv.hostPlatform.system}.dispatcher-browser;
-  dispatcherWork = assert lib.hasPrefix "dispatcher-browser-" dispatcherBrowser.name; lib.getExe' dispatcherBrowser "work";
   # Discord 1.0.171 dropped the old moduleUpdater that nixpkgs still relies on
   # (modules symlinked into ~/.config/discord/<ver>/modules), so it crashes
   # with "Cannot find module 'discord_desktop_core'". Point it at the store
@@ -31,7 +24,6 @@
         '';
     });
   };
-  t3Server = t3.server;
   nvimGrammars = pkgs.symlinkJoin {
     name = "nvim-treesitter-parsers";
     paths = with pkgs.vimPlugins.nvim-treesitter.grammarPlugins; [
@@ -179,13 +171,6 @@
     '';
   };
 
-  # Legion-side homelab watchdog (homelab-watch.sh holds the logic; homelab-watch-test.sh tests it without a build).
-  homelab-watch = pkgs.writeShellApplication {
-    name = "homelab-watch";
-    runtimeInputs = with pkgs; [curl coreutils findutils libnotify];
-    text = builtins.readFile ./homelab-watch.sh;
-  };
-
   # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
   # idle and resume commands through `sh`, hence bash.
   life-break = pkgs.writeShellApplication {
@@ -193,34 +178,6 @@
     runtimeInputs = with pkgs; [python3 swayidle libnotify bash];
     text = ''
       exec python3 ${./life-break.py} "$@"
-    '';
-  };
-
-  # Work records <-> Super Productivity <-> T3 threads (sp-sync.mjs holds the logic).
-  sp-sync = pkgs.writeShellApplication {
-    name = "sp-sync";
-    runtimeInputs = with pkgs; [nodejs_22 util-linux];
-    text = ''
-      # ~/.t3/bin/t3 runs the AppImage's generic-Linux binary, which only starts inside T3's
-      # FHS bwrap (a systemd unit gets stub-ld, exit 127); the server package's t3 is patched for NixOS.
-      export SP_SYNC_T3="''${SP_SYNC_T3:-${t3Server}/bin/t3}"
-      # The registry is read through the deployed dispatcher CLI (the same `work` as the profile's), not whatever is on PATH.
-      export SP_SYNC_WORK="''${SP_SYNC_WORK:-${dispatcherWork}}"
-      # TK-5: tags are created once by `work sp` (task/idea/note); sp-sync never creates tags.
-      export SP_SYNC_CREATE_TAGS="''${SP_SYNC_CREATE_TAGS:-0}"
-      # Real runs hold an exclusive lock (a second one exits 0 at once); a dry run only reads.
-      for arg in "$@"; do
-        if [ "$arg" = "--dry-run" ]; then exec node ${./sp-sync.mjs} "$@"; fi
-      done
-      state="''${XDG_STATE_HOME:-$HOME/.local/state}/sp-sync"
-      mkdir -p "$state"
-      rc=0
-      flock -n -E 99 "$state/lock" node ${./sp-sync.mjs} "$@" || rc=$?
-      if [ "$rc" -eq 99 ]; then
-        echo "sp-sync: another run is active; nothing to do"
-        exit 0
-      fi
-      exit "$rc"
     '';
   };
 
@@ -680,164 +637,6 @@ in {
       KillMode = "mixed";
     };
     Install.WantedBy = ["graphical-session.target"];
-  };
-
-  # Telegram pass (dispatcher T3.2b): at 03:30 `work telegram digest-pass` reads the chats with new messages through the
-  # local gateway endpoint (the tunnel; read-only tools, token in ~/.config/dispatcher/legion-agents.token), has a
-  # tool-less headless model summarise each one into ~/Notes/People/<title>.md and proposes the promises it finds (shown in
-  # the 10:00 digest with buttons). It waits up to 5 minutes for the tunnel (the Persistent catch-up may fire right after
-  # wake) and exits 0 when nothing is new or the gateway stays down (the next night retries). A chat that fails is skipped
-  # and parked after 3 nights (`work telegram status`); exit 1 only when the pass itself cannot go on (the model CLI logged
-  # out or out of quota). The chat text goes to the model provider (owner decision M1b). Rollback:
-  # systemctl --user disable --now telegram-digest-pass.timer
-  systemd.user.services.telegram-digest-pass = {
-    Unit.Description = "Nightly Telegram pass: People notes and promise proposals";
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${lib.getExe' inputs.dispatcher.packages.${pkgs.stdenv.hostPlatform.system}.default "work"} telegram digest-pass";
-      # the pass starts `claude -p` (system profile)
-      Environment = ["PATH=/run/wrappers/bin:/run/current-system/sw/bin"];
-      TimeoutStartSec = "2h";
-      Nice = 10;
-    };
-  };
-  systemd.user.timers.telegram-digest-pass = {
-    Unit.Description = "Run the Telegram pass every night";
-    Timer = {
-      OnCalendar = "*-*-* 03:30:00";
-      Persistent = true;
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  # Watchdog for homelab (setup-review-v3 ticket 16a): every alert path to the phone runs on homelab, so legion checks
-  # the public gateway URL every 10 minutes and, after 3 failures in a row while legion itself has network, shows one
-  # desktop notification (and one on recovery). Logic and overrides: homelab-watch.sh. State: ~/.local/state/homelab-watch.
-  # Rollback: systemctl --user disable --now homelab-watch.timer
-  systemd.user.services.homelab-watch = {
-    Unit.Description = "Check from legion that homelab answers";
-    Service = {
-      Type = "oneshot";
-      ExecStart = lib.getExe homelab-watch;
-    };
-  };
-  systemd.user.timers.homelab-watch = {
-    Unit.Description = "Check homelab every 10 minutes";
-    Timer = {
-      OnBootSec = "5min";
-      OnUnitActiveSec = "10min";
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  systemd.user.services.sp-file-captures = {
-    Unit.Description = "File dispatcher voice captures into Super Productivity";
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${lib.getExe' inputs.dispatcher.packages.${pkgs.stdenv.hostPlatform.system}.default "work"} sp file-captures";
-    };
-  };
-  systemd.user.timers.sp-file-captures = {
-    Unit.Description = "File voice captures into Super Productivity every 5 minutes";
-    Timer = {
-      OnBootSec = "2min";
-      OnUnitActiveSec = "5min";
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  systemd.user.services.sp-sync = {
-    Unit.Description = "Sync work records with Super Productivity and T3 threads";
-    Service = {
-      Type = "oneshot";
-      ExecStart = lib.getExe sp-sync;
-    };
-  };
-  systemd.user.timers.sp-sync = {
-    Unit.Description = "Run sp-sync every 5 minutes";
-    Timer = {
-      OnBootSec = "2min";
-      OnUnitActiveSec = "5min";
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  # Study stream (dispatcher): collectors through the agent browser, the Outlook calendar, Super Productivity sync and
-  # the stale-source notice. Every unit exits 0 when there is nothing to do (no recipe, no calendar link, no items).
-  # Rollback: systemctl --user disable --now study-collect.timer study-ics-pull.timer study-sync.timer study-check-stale.timer
-  systemd.user.services.study-collect = {
-    Unit.Description = "Collect study data through the agent browser (sources without a recipe are skipped)";
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${dispatcherWork} study collect --all";
-      # `work study collect` starts `claude -p` (system profile) and the browser MCP server (this same `work`, the
-      # browser-enabled package).
-      Environment = [
-        "STUDY_WORK_BIN=${dispatcherWork}"
-        "PATH=/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin"
-      ];
-      TimeoutStartSec = "2h";
-      Nice = 10;
-    };
-  };
-  systemd.user.timers.study-collect = {
-    Unit.Description = "Collect study data every morning";
-    Timer = {
-      OnCalendar = "*-*-* 07:30:00";
-      Persistent = true;
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  systemd.user.services.study-ics-pull = {
-    Unit = {
-      Description = "Read the published Outlook calendar into the study store";
-      ConditionPathExists = "%h/.config/dispatcher/study-ics-url";
-    };
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${dispatcherWork} study ics-pull";
-    };
-  };
-  systemd.user.timers.study-ics-pull = {
-    Unit.Description = "Read the Outlook calendar every 6 hours";
-    Timer = {
-      OnBootSec = "5min";
-      OnUnitActiveSec = "6h";
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  systemd.user.services.study-sync = {
-    Unit.Description = "Push study deadlines to Super Productivity (queued while it is closed)";
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${dispatcherWork} study sync --apply";
-    };
-  };
-  systemd.user.timers.study-sync = {
-    Unit.Description = "Sync study deadlines every 30 minutes";
-    Timer = {
-      OnBootSec = "3min";
-      OnUnitActiveSec = "30min";
-    };
-    Install.WantedBy = ["timers.target"];
-  };
-
-  systemd.user.services.study-check-stale = {
-    Unit.Description = "Tell the phone when a configured study source has not been refreshed for 48 hours";
-    Service = {
-      Type = "oneshot";
-      ExecStart = "${dispatcherWork} study check-stale";
-    };
-  };
-  systemd.user.timers.study-check-stale = {
-    Unit.Description = "Check study sources for staleness every morning";
-    Timer = {
-      OnCalendar = "*-*-* 09:30:00";
-      Persistent = true;
-    };
-    Install.WantedBy = ["timers.target"];
   };
 
   programs.yazi = {
@@ -1396,7 +1195,6 @@ in {
         yubikey-manager
         keyhints
         life-break
-        sp-sync
         wtype
         inputs.clin.packages.${system}.default
       ];
