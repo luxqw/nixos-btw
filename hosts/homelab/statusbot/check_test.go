@@ -1,0 +1,199 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// checkEnv is a homelab whose parts the test can break: units, Scrutiny, Gatus, one backup class, one home directory.
+type checkEnv struct {
+	*Bot
+	tg        *scriptedTG
+	units     []string
+	unitsErr  error
+	smart     string
+	endpoints string
+	home      string
+	beat      string
+}
+
+func newCheckEnv(t *testing.T) *checkEnv {
+	b, tg, _ := newScriptedBot(t)
+	e := &checkEnv{Bot: b, tg: tg, home: t.TempDir(), beat: filepath.Join(t.TempDir(), "beat"),
+		smart: `{"data":{"summary":{"a":{"device":{"device_name":"sda"}}}}}`, endpoints: `[]`}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := e.smart
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			body = e.endpoints
+		}
+		if body == "" {
+			w.WriteHeader(503)
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	b.stampDir = t.TempDir()
+	b.listFailed = func() ([]string, error) { return e.units, e.unitsErr }
+	b.cfg = Config{Gatus: srv.URL, Scrutiny: srv.URL, MaxAgeHours: 36, NotifyStampDir: t.TempDir(), UserHomes: []string{e.home, "/nonexistent"},
+		Repos:   map[string]Repo{"laptop": {Medium: "offsite", Heartbeat: e.beat}},
+		Classes: []Class{{Name: "laptop", Live: "laptop", Repos: []string{"laptop"}, Copies: 2}}}
+	e.backupAge(t, time.Hour)
+	return e
+}
+
+func (e *checkEnv) backupAge(t *testing.T, age time.Duration) {
+	t.Helper()
+	if err := os.WriteFile(e.beat, []byte(strconv.FormatInt(time.Now().Add(-age).Unix(), 10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// run runs one check and returns the texts it sent.
+func (e *checkEnv) run(t *testing.T) []string {
+	t.Helper()
+	before := len(e.tg.forms)
+	if err := e.check(); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range e.tg.forms[before:] {
+		out = append(out, f.Get("text"))
+	}
+	return out
+}
+
+func expect(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if strings.Join(got, "\n--\n") != strings.Join(want, "\n--\n") {
+		t.Fatalf("sent %q\nwant %q", got, want)
+	}
+}
+
+func TestCheckTellsEachProblemAndItsRecoveryOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		smash, fix      func(*testing.T, *checkEnv)
+		alert, recovery string
+	}{
+		{"failed unit", func(_ *testing.T, e *checkEnv) { e.units = []string{"a.service"} }, func(_ *testing.T, e *checkEnv) { e.units = nil },
+			"🔴 Сбой · упал юнит a.service\n▸ homelab — до сих пор не работает\nДальше: <code>journalctl -u a.service -n 50</code>",
+			"✅ Снова в порядке · юнит a.service"},
+		{"stale backup", func(t *testing.T, e *checkEnv) { e.backupAge(t, 72*time.Hour) }, func(t *testing.T, e *checkEnv) { e.backupAge(t, time.Hour) },
+			"🟡 Внимание · бэкап не в порядке\n▸ homelab — laptop: laptop: 3 дн\nДальше: <code>systemctl list-timers &#39;restic*&#39;</code>",
+			"✅ Снова в порядке · бэкап: laptop"},
+		{"failing drive", func(_ *testing.T, e *checkEnv) {
+			e.smart = `{"data":{"summary":{"a":{"device":{"device_name":"sda","device_status":1}}}}}`
+		}, func(_ *testing.T, e *checkEnv) { e.smart = `{"data":{"summary":{}}}` },
+			"🔴 Сбой · диск отказывает\n▸ homelab — SMART диска sda\nДальше: проверь бэкапы и открой Scrutiny",
+			"✅ Снова в порядке · SMART диска sda"},
+		{"Gatus down", func(_ *testing.T, e *checkEnv) { e.endpoints = "" }, func(_ *testing.T, e *checkEnv) { e.endpoints = "[]" },
+			"🔴 Сбой · не отвечает Gatus\n▸ homelab — проверки сайтов не идут\nДальше: <code>systemctl status gatus</code>",
+			"✅ Снова в порядке · Gatus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newCheckEnv(t)
+			expect(t, e.run(t)) // healthy: nothing
+			tc.smash(t, e)
+			expect(t, e.run(t), tc.alert)
+			expect(t, e.run(t)) // it lasts: nothing
+			tc.fix(t, e)
+			expect(t, e.run(t), tc.recovery)
+			if f := e.tg.forms[len(e.tg.forms)-1]; f.Get("disable_notification") != "true" {
+				t.Error("the recovery makes a sound")
+			}
+			expect(t, e.run(t))
+		})
+	}
+}
+
+func TestCheckLeavesDownEndpointsToGatus(t *testing.T) {
+	e := newCheckEnv(t)
+	e.endpoints = `[{"name":"site","results":[{"success":false}]}]`
+	expect(t, e.run(t))
+	if wrong, _ := digestWording(e.homelabProblems()); strings.Join(wrong, ";") != "не отвечает: site" {
+		t.Fatalf("the digest lost the endpoint: %q", wrong)
+	}
+}
+
+func TestCheckSkipsUnitsAlreadyTold(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		told bool
+	}{{"an hour ago", time.Hour, true}, {"two days ago", 48 * time.Hour, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newCheckEnv(t)
+			stamp := filepath.Join(e.cfg.NotifyStampDir, "a")
+			if err := os.WriteFile(stamp, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().Add(-tc.age)
+			if err := os.Chtimes(stamp, at, at); err != nil {
+				t.Fatal(err)
+			}
+			e.units = []string{"a.service"}
+			if got := e.run(t); (len(got) == 0) != tc.told {
+				t.Fatalf("sent %q", got)
+			}
+			e.units = nil // its recovery is told either way
+			expect(t, e.run(t), "✅ Снова в порядке · юнит a.service")
+		})
+	}
+}
+
+func TestCheckFindsHandPlacedUserUnits(t *testing.T) {
+	e := newCheckEnv(t)
+	dir := filepath.Join(e.home, ".config/systemd/user")
+	if err := os.MkdirAll(filepath.Join(dir, "x.service.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", filepath.Join(dir, "linked.service")); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.run(t)) // symlinks are declared units
+	dropIn := filepath.Join(dir, "x.service.d/override.conf")
+	if err := os.WriteFile(dropIn, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.run(t), "🟡 Внимание · юнит положен руками\n▸ homelab — "+dropIn+"\nДальше: перенеси его в nix или удали")
+}
+
+func TestCheckPutsSeveralProblemsInOneMessage(t *testing.T) {
+	e := newCheckEnv(t)
+	e.units = []string{"a.service", "b.service"}
+	e.backupAge(t, 72*time.Hour)
+	expect(t, e.run(t), "🔴 Сбой · проблем на homelab: 3\n▸ упал юнит a.service — до сих пор не работает\n▸ упал юнит b.service — до сих пор не работает\n"+
+		"▸ бэкап не в порядке — laptop: laptop: 3 дн\nДальше: начни с первой: <code>journalctl -u a.service -n 50</code>")
+	e.units = []string{"b.service"}
+	e.backupAge(t, time.Hour)
+	expect(t, e.run(t), "✅ Снова в порядке · homelab, исправлено: 2\n▸ бэкап: laptop\n▸ юнит a.service")
+}
+
+func TestCheckDoesNotCallAnUnreadablePartRecovered(t *testing.T) {
+	e := newCheckEnv(t)
+	e.units = []string{"a.service"}
+	e.run(t)
+	e.units, e.unitsErr = nil, errors.New("no bus")
+	expect(t, e.run(t), "🟡 Внимание · не читается список юнитов\n▸ homelab — systemctl не отвечает\nДальше: <code>systemctl --failed</code>")
+	e.units, e.unitsErr = []string{"a.service"}, nil
+	expect(t, e.run(t), "✅ Снова в порядке · список юнитов")
+}
+
+func TestCheckRepeatsAFailedSend(t *testing.T) {
+	e := newCheckEnv(t)
+	e.units = []string{"a.service"}
+	e.tg.answers = []string{`{"ok":false,"error_code":400,"description":"no"}`}
+	if err := e.check(); err == nil {
+		t.Fatal("a failed send must fail the run")
+	}
+	if got := e.run(t); len(got) != 1 {
+		t.Fatalf("the problem was lost: %q", got)
+	}
+}

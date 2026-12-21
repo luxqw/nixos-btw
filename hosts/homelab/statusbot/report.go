@@ -19,8 +19,10 @@ func (b *Bot) status() string {
 	var s strings.Builder
 	s.WriteString("<b>Состояние</b>\n")
 
-	units := failedUnits()
-	if len(units) == 0 {
+	units, err := failedUnits()
+	if err != nil {
+		fmt.Fprintf(&s, "⚠️ Список юнитов не читается: %s\n", html.EscapeString(err.Error()))
+	} else if len(units) == 0 {
 		s.WriteString("✅ Упавших юнитов нет\n")
 	} else {
 		fmt.Fprintf(&s, "❌ Упали: %s\n", html.EscapeString(strings.Join(units, ", ")))
@@ -56,15 +58,18 @@ func (b *Bot) status() string {
 }
 
 // failedUnits lists the systemd units in the failed state.
-func failedUnits() []string {
-	failed, _ := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
+func failedUnits() ([]string, error) {
+	failed, err := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
+	if err != nil {
+		return nil, fmt.Errorf("systemctl: %w", err)
+	}
 	var units []string
 	for _, line := range strings.Split(failed, "\n") {
 		if f := strings.Fields(line); len(f) > 0 {
 			units = append(units, f[0])
 		}
 	}
-	return units
+	return units, nil
 }
 
 func getJSON(u string, out any) error {

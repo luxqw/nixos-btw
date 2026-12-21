@@ -7,6 +7,10 @@
 //	                          Belgrade day, else nothing is sent)
 //	statusbot questions CONFIG  send the open owner questions once (18:00 timer; nothing when none are open)
 //	statusbot print  CONFIG   print the manual digest to stdout, for testing
+//	statusbot check  CONFIG   tell the chat about new homelab problems and their recovery, once each (06:30 timer; nothing
+//	                          when nothing changed; check.go)
+//	statusbot send --level L --what W [--where P]... [--next N]
+//	                          send one message in the common shape, for scripts and units (send.go; no CONFIG)
 //
 // serve also runs the pollers that need no timer: reminders (reminders.go), how queued taps ended (digest.go), urgent
 // owner questions (questions.go), «пока тебя не было» and legion notices (away.go), and reports the owner's activity.
@@ -54,6 +58,10 @@ type Config struct {
 	Scrutiny     string          `json:"scrutiny"`
 	FlakeLock    string          `json:"flakeLock"`
 	MaxAgeHours  float64         `json:"maxAgeHours"`
+	// NotifyStampDir is where notify-telegram@ leaves one file per unit it has reported (check.go).
+	NotifyStampDir string `json:"notifyStampDir"`
+	// UserHomes are the home directories whose ~/.config/systemd/user must hold no hand-placed files (check.go).
+	UserHomes []string `json:"userHomes"`
 	// Approvals turns on the approval notices (approvals.go); an empty botUrl keeps them off.
 	Approvals ApprovalsConfig `json:"approvals"`
 }
@@ -69,6 +77,10 @@ type Bot struct {
 	clock func() time.Time
 	// stampDir holds the once-a-day digest stamp (tests set it); empty means $CACHE_DIRECTORY, then /var/cache/statusbot.
 	stampDir string
+	// pause replaces time.Sleep between send and probe retries (tests set it).
+	pause func(time.Duration)
+	// listFailed replaces the systemctl query for failed units (tests set it).
+	listFailed func() ([]string, error)
 }
 
 func (b *Bot) clockNow() time.Time {
@@ -78,9 +90,34 @@ func (b *Bot) clockNow() time.Time {
 	return time.Now()
 }
 
+// newBot takes the token and the chat from the environment.
+func newBot(cfg Config) (*Bot, error) {
+	chatID, err := strconv.ParseInt(os.Getenv("TELEGRAM_CHAT_ID"), 10, 64)
+	if err != nil || os.Getenv("TELEGRAM_TOKEN") == "" {
+		return nil, errors.New("TELEGRAM_TOKEN and TELEGRAM_CHAT_ID must be set")
+	}
+	return &Bot{cfg: cfg, token: os.Getenv("TELEGRAM_TOKEN"), chatID: chatID, http: &http.Client{Timeout: 70 * time.Second},
+		apiBase: os.Getenv("TELEGRAM_API_BASE")}, nil
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "send" {
+		m, err := parseSend(os.Args[2:], os.Stderr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		b, err := newBot(Config{})
+		if err != nil {
+			log.Fatal(err)
+		}
+		b.http.Timeout = 15 * time.Second
+		if err := b.deliver(m); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) != 3 {
-		log.Fatal("usage: statusbot serve|digest|questions|print CONFIG")
+		log.Fatal("usage: statusbot serve|digest|questions|print|check CONFIG, or statusbot send --help")
 	}
 	raw, err := os.ReadFile(os.Args[2])
 	if err != nil {
@@ -94,11 +131,10 @@ func main() {
 		fmt.Println((&Bot{cfg: cfg}).digest())
 		return
 	}
-	chatID, err := strconv.ParseInt(os.Getenv("TELEGRAM_CHAT_ID"), 10, 64)
-	if err != nil || os.Getenv("TELEGRAM_TOKEN") == "" {
-		log.Fatal("TELEGRAM_TOKEN and TELEGRAM_CHAT_ID must be set")
+	b, err := newBot(cfg)
+	if err != nil {
+		log.Fatal(err)
 	}
-	b := &Bot{cfg: cfg, token: os.Getenv("TELEGRAM_TOKEN"), chatID: chatID, http: &http.Client{Timeout: 70 * time.Second}}
 
 	switch os.Args[1] {
 	case "serve":
@@ -109,6 +145,11 @@ func main() {
 		}
 	case "questions":
 		if err := b.sendQuestions(); err != nil {
+			log.Fatal(err)
+		}
+	case "check":
+		b.http.Timeout = 15 * time.Second
+		if err := b.check(); err != nil {
 			log.Fatal(err)
 		}
 	default:
@@ -122,6 +163,8 @@ func main() {
 type tgError struct {
 	Method, Description string
 	Code                int
+	// RetryAfter is how many seconds a 429 asks to wait (0: not said).
+	RetryAfter int
 }
 
 func (e *tgError) Error() string { return e.Method + ": " + e.Description }
@@ -146,12 +189,15 @@ func (b *Bot) api(method string, form url.Values, out any) error {
 		ErrorCode   int             `json:"error_code"`
 		Description string          `json:"description"`
 		Result      json.RawMessage `json:"result"`
+		Parameters  struct {
+			RetryAfter int `json:"retry_after"`
+		} `json:"parameters"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return err
 	}
 	if !body.OK {
-		return &tgError{Method: method, Description: body.Description, Code: body.ErrorCode}
+		return &tgError{Method: method, Description: body.Description, Code: body.ErrorCode, RetryAfter: body.Parameters.RetryAfter}
 	}
 	if out != nil {
 		return json.Unmarshal(body.Result, out)

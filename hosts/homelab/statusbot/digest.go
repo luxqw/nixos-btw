@@ -58,7 +58,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	_ "time/tzdata" // the morning window and the greeting are in Belgrade time, whatever zone data the host has
 	"unicode/utf16"
@@ -215,43 +214,47 @@ func ownLine(raw string) string { return html.EscapeString(cutRunes(raw, maxOwnL
 // homelabLines is statusbot's own part of the digest: one line when homelab and the backups are fine, otherwise
 // one or two lines saying what is wrong. The long forms stay in /status and /backups.
 func (b *Bot) homelabLines() []string {
-	wrong, stale := b.homelabProblems()
+	wrong, stale := digestWording(b.homelabProblems())
 	return composeOwnLines(wrong, stale)
 }
 
-// homelabProblems is what is wrong with homelab and with the backups, as raw text; both empty when all is fine.
-func (b *Bot) homelabProblems() (wrong, stale []string) {
-	if u := failedUnits(); len(u) > 0 {
-		wrong = append(wrong, "сбой юнитов: "+strings.Join(u, ", "))
+// digestWording is homelabProblems (check.go) as the digest says it: raw text, what is wrong with homelab and what with the
+// backups; both empty when all is fine.
+func digestWording(ps []problem) (wrong, stale []string) {
+	var units, down, failing []string
+	for _, p := range ps {
+		switch p.Kind {
+		case kindUnit:
+			units = append(units, p.Name)
+		case kindEndpoint:
+			down = append(down, p.Name)
+		case kindSmart:
+			failing = append(failing, p.Name)
+		}
 	}
-	if down, err := b.gatusDown(); err != nil {
-		wrong = append(wrong, "Gatus не отвечает")
-	} else if len(down) > 0 {
+	if len(units) > 0 {
+		wrong = append(wrong, "сбой юнитов: "+strings.Join(units, ", "))
+	}
+	for _, p := range ps {
+		if p.Kind == kindGatusDown {
+			wrong = append(wrong, "Gatus не отвечает")
+		}
+	}
+	if len(down) > 0 {
 		wrong = append(wrong, "не отвечает: "+strings.Join(down, ", "))
 	}
-	for _, d := range b.cfg.Disks {
-		var st syscall.Statfs_t
-		if syscall.Statfs(d, &st) != nil || st.Blocks == 0 {
-			continue
-		}
-		if used := 100 * (1 - float64(st.Bavail)/float64(st.Blocks)); used > 90 {
-			wrong = append(wrong, fmt.Sprintf("диск %s %.0f%%", d, used))
+	for _, p := range ps {
+		switch p.Kind {
+		case kindDisk:
+			wrong = append(wrong, "диск "+p.Name+" "+p.Detail)
+		case kindSmartDown:
+			wrong = append(wrong, "SMART недоступен")
+		case kindBackup:
+			stale = append(stale, p.Name+": "+p.Detail)
 		}
 	}
-	if _, failing, err := b.smartSummary(); err != nil {
-		wrong = append(wrong, "SMART недоступен")
-	} else if len(failing) > 0 {
+	if len(failing) > 0 {
 		wrong = append(wrong, "SMART: "+strings.Join(failing, ", "))
-	}
-	for _, c := range b.backupClasses() {
-		if c.ok {
-			continue
-		}
-		why := "мало копий или носителей"
-		if len(c.bad) > 0 {
-			why = c.bad[0]
-		}
-		stale = append(stale, c.name+": "+why)
 	}
 	return wrong, stale
 }
@@ -458,7 +461,7 @@ func (b *Bot) digestMessageAt(now time.Time, scheduled bool) (string, string) {
 			a = nil
 		}
 	}
-	wrong, stale := b.homelabProblems()
+	wrong, stale := digestWording(b.homelabProblems())
 	in := digestInput{Now: now, Scheduled: scheduled, Homelab: ownProblemLines(wrong, stale)}
 	if a == nil {
 		return composeDigest(in)
