@@ -7,3 +7,4 @@ wizards/
 docs/
 .scratch/
 GLOSSARY.md
+*.t3-capture-backup-*

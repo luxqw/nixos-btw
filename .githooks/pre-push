@@ -2,6 +2,9 @@
 # Refuse a push to origin (the public GitHub mirror) when gitleaks finds a secret in the commits being pushed.
 # Guards against accidents, not attackers. Enable once per clone: git config core.hooksPath .githooks
 # Allowlisted false positives live in .gitleaksignore. Fails closed: no gitleaks, no push.
+# Names that must not become public (people, businesses, hosts) are rules too, but the list would publish them, so it is
+# not in the repo: <git dir>/info/gitleaks-private.toml, a gitleaks config with `[extend] useDefault = true` and one
+# [[rules]] per kind of name. No such file, no push.
 remote=$1
 case "$remote" in
   origin) ;;
@@ -17,6 +20,11 @@ else
   echo "pre-push: gitleaks (or nix) not found; refusing the push to $remote" >&2
   exit 1
 fi
+rules=$(git rev-parse --path-format=absolute --git-common-dir)/info/gitleaks-private.toml
+if [ ! -s "$rules" ]; then
+  echo "pre-push: $rules is missing (the private names to look for, see the head of this hook); push to $remote refused" >&2
+  exit 1
+fi
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue # deleting a ref pushes no commits
   if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
@@ -25,7 +33,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     range="$local_sha --not --remotes=$remote"
   fi
   echo "pre-push: gitleaks on $range ($local_ref -> $remote_ref)" >&2
-  if ! (cd "$top" && run_gitleaks git . --log-opts="$range" --redact --no-banner --exit-code 1 -i "$top/.gitleaksignore"); then
+  if ! (cd "$top" && run_gitleaks git . -c "$rules" --log-opts="$range" --redact --no-banner --exit-code 1 -i "$top/.gitleaksignore"); then
     echo "pre-push: gitleaks found secrets or failed; push to $remote refused" >&2
     echo "pre-push: a real secret must leave the commits; a false positive goes into .gitleaksignore (fingerprint from the report)" >&2
     exit 1
