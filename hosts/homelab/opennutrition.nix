@@ -36,7 +36,7 @@
   gymOrigin = config.services.opengym.origin;
   domain = lib.removePrefix "https://gym." gymOrigin;
   host = "nutrition.${domain}";
-  # 3000 is AdGuard's; 3010-3040 are ipp, karakeep, anix and openGym.
+  # 3000 is AdGuard's; 3010-3040 are ipp, karakeep and openGym.
   port = 3050;
   gatusAlert = import ./gatus-alert.nix {inherit lib;};
   api = "http://127.0.0.1:${toString port}";

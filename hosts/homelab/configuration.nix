@@ -33,7 +33,6 @@
 
   ports = {
     adguard = 3000;
-    anix = 3030;
     beszel = 8090;
     couchdb = 5984;
     firefly = 8084;
@@ -520,7 +519,6 @@ in {
         "music.${domain}" = proxy ports.navidrome;
         "docs.${domain}" = proxy ports.paperless;
         "keep.${domain}" = proxy ports.karakeep;
-        "anime.${domain}" = proxy ports.anix;
         "budget.${domain}" = {
           useACMEHost = domain;
           extraConfig = firefly;
@@ -647,7 +645,6 @@ in {
           (listening "paperless")
           (listening "karakeep")
           (local "firefly" "/health")
-          (listening "anix")
           (listening "t3code")
           (listening "telegram-mcp")
           (local "forgejo" "/api/healthz")
@@ -748,7 +745,6 @@ in {
             }
             {Jackett = app ports.jackett "jackett" "jackett.svg" "Поиск по трекерам";}
             {TorrServer = app ports.torrserver "torrserver" "torrserver.png" "Торренты онлайн для Lampa";}
-            {AniX = app ports.anix "anime" "mdi-television-classic" "Anixart в браузере";}
           ]
           ++ lib.optional hubEnabled {"HomeMusic Hub" = app ports.homemusic "musichub" "mdi-music-box-multiple" "Поиск и загрузка музыки";};
       }
@@ -965,26 +961,6 @@ in {
       ExecStart = "${lib.getExe' pkgs.torrserver "torrserver"} --port ${toString ports.torrserver} --path /var/lib/torrserver";
       DynamicUser = true;
       StateDirectory = "torrserver";
-      Restart = "on-failure";
-    };
-  };
-
-  # Its API proxy (/api/proxy) talks to the Anixart API from here; the cache holds ISR pages.
-  systemd.services.anix = {
-    description = "AniX, an Anixart web client";
-    wantedBy = ["multi-user.target"];
-    after = ["network-online.target"];
-    wants = ["network-online.target"];
-    environment = {
-      HOSTNAME = "127.0.0.1";
-      PORT = toString ports.anix;
-      NODE_ENV = "production";
-      NEXT_TELEMETRY_DISABLED = "1";
-    };
-    serviceConfig = {
-      ExecStart = lib.getExe (pkgs.callPackage ./anix.nix {});
-      DynamicUser = true;
-      CacheDirectory = "anix";
       Restart = "on-failure";
     };
   };
