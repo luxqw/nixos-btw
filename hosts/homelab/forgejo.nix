@@ -31,6 +31,8 @@ in {
       repository = {
         FORCE_PRIVATE = true;
         DEFAULT_PRIVATE = "private";
+        # A first `git push` to lux/<name> creates the repo, private like all others.
+        ENABLE_PUSH_CREATE_USER = true;
       };
       session.COOKIE_SECURE = true;
       actions.ENABLED = false;
