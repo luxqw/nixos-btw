@@ -220,12 +220,33 @@
     '';
   };
 
+  gatusAlert = import ./gatus-alert.nix {inherit lib;};
+
+  # The unit behind an endpoint, where it is not called like the endpoint: the next step of its alert.
+  endpointUnit = {
+    adguard = "adguardhome";
+    beszel = "beszel-hub";
+    firefly = "phpfpm-firefly-iii";
+    homemusic = "podman-homemusic-hub";
+    homepage = "homepage-dashboard";
+    immich = "immich-server";
+    ipp = "immich-public-proxy";
+    karakeep = "karakeep-web";
+    paperless = "paperless-web";
+    t3code = "user@1500"; # a user unit of t3auto (nixos-private)
+  };
+  portAlert = name:
+    gatusAlert {
+      where = "homelab, порт ${toString ports.${name}}";
+      next = "systemctl status ${endpointUnit.${name} or name}";
+    };
+
   local = name: path: {
     inherit name;
     url = "http://127.0.0.1:${toString ports.${name}}${path}";
     interval = "1m";
     conditions = ["[STATUS] == 200"];
-    alerts = [{type = "telegram";}];
+    alerts = portAlert name;
   };
 
   listening = name: {
@@ -233,7 +254,7 @@
     url = "tcp://127.0.0.1:${toString ports.${name}}";
     interval = "1m";
     conditions = ["[CONNECTED] == true"];
-    alerts = [{type = "telegram";}];
+    alerts = portAlert name;
   };
 
   loopback = port: "http://127.0.0.1:${toString port}";
@@ -243,17 +264,12 @@
   # the soft ones only wait out a legion that is asleep or a failure younger than 15 minutes.
   dispatcherHealth = config.services.dispatcher-gateway.approval.enable;
   dispatcherBase = "http://127.0.0.1:${toString config.services.dispatcher-gateway.approval.botPort}";
-  dispatcherEndpoint = name: path: description: {
+  dispatcherEndpoint = name: path: where: next: {
     inherit name;
     url = "${dispatcherBase}${path}";
     interval = "1m";
     conditions = ["[STATUS] == 200"];
-    alerts = [
-      {
-        type = "telegram";
-        inherit description;
-      }
-    ];
+    alerts = gatusAlert {inherit where next;};
   };
 
   # Firefly is PHP-FPM with no port of its own; the loopback copy is for Gatus and Homepage.
@@ -282,7 +298,7 @@ in {
     ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./approved-deploy-probe.nix # 4.4 acceptance A1: /etc/approved-deploy-probe
-    ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the daily check
+    ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the Gatus alert text, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
   ];
 
@@ -591,15 +607,6 @@ in {
         address = "127.0.0.1";
         port = ports.gatus;
       };
-      alerting.telegram = {
-        token = "\${TELEGRAM_TOKEN}";
-        id = "\${TELEGRAM_CHAT_ID}";
-        default-alert = {
-          failure-threshold = 3;
-          success-threshold = 2;
-          send-on-resolved = true;
-        };
-      };
       endpoints =
         [
           (local "adguard" "/")
@@ -632,14 +639,20 @@ in {
             url = "tcp://${pumpkin.localAddress}:${toString pumpkin.port}";
             interval = "1m";
             conditions = ["[CONNECTED] == true"];
-            alerts = [{type = "telegram";}];
+            alerts = gatusAlert {
+              where = "homelab, сервер Minecraft, порт ${toString pumpkin.port}";
+              next = "systemctl status container@pumpkin";
+            };
           }
           {
             name = "certificate";
             url = "https://home.${domain}";
             interval = "1h";
             conditions = ["[CERTIFICATE_EXPIRATION] > 240h"];
-            alerts = [{type = "telegram";}];
+            alerts = gatusAlert {
+              where = "сертификат ${domain}, порог 10 дней до конца срока";
+              next = "systemctl list-units --all 'acme-*'";
+            };
           }
           {
             name = "dns";
@@ -650,15 +663,18 @@ in {
               query-type = "A";
             };
             conditions = ["[DNS_RCODE] == NOERROR"];
-            alerts = [{type = "telegram";}];
+            alerts = gatusAlert {
+              where = "homelab, DNS для всей домашней сети";
+              next = "systemctl status adguardhome";
+            };
           }
         ]
         ++ lib.optional hubEnabled (local "homemusic" "/healthz")
         ++ lib.optionals dispatcherHealth [
-          (dispatcherEndpoint "dispatcher-gateway" "/healthz" "the dispatcher gateway is down: voice capture and approval notices do not work")
-          (dispatcherEndpoint "dispatcher-legion" "/healthz/legion" "legion is awake but its work core has not answered for over 15 minutes")
-          (dispatcherEndpoint "dispatcher-queue" "/healthz/queue" "a voice capture is stuck: queued for over 24 hours, or refused by the core")
-          (dispatcherEndpoint "dispatcher-grant" "/healthz/grant" "the gateway's T3 grant is expiring, expired or rejected: on legion run `dispatcher-t3-login --install`")
+          (dispatcherEndpoint "dispatcher-gateway" "/healthz" "шлюз dispatcher: голосовые заметки и одобрения" "systemctl status dispatcher-gateway")
+          (dispatcherEndpoint "dispatcher-legion" "/healthz/legion" "ядро work на legion, порог 15 минут без ответа" "work status")
+          (dispatcherEndpoint "dispatcher-queue" "/healthz/queue" "очередь голосовых заметок шлюза dispatcher" "journalctl -u dispatcher-gateway -n 50")
+          (dispatcherEndpoint "dispatcher-grant" "/healthz/grant" "доступ шлюза dispatcher к T3 на legion" "dispatcher-t3-login --install")
         ];
     };
   };

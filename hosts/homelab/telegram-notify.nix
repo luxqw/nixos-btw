@@ -1,5 +1,6 @@
 # Everything on this host that tells the owner's Telegram chat about a failure, in one shape (statusbot/send.go):
 #  - every system service: a top-level drop-in gives all of them OnFailure=notify-telegram@<unit>, so no unit has to ask;
+#  - Gatus: the `custom` provider with the same wording (alerts are built by gatus-alert.nix);
 #  - `statusbot check`, daily: what no failure event reports (disks, SMART, stale backups, hand-placed units).
 # Not covered by the drop-in: user units, and units that keep out below.
 {
@@ -121,5 +122,30 @@ in {
       };
     };
     systemd.timers.statusbot-check.timerConfig.Persistent = true;
+
+    # The body comes from gatus-alert.nix. Gatus fills the placeholders with plain text replacement,
+    # [ALERT_TRIGGERED_OR_RESOLVED] last, so its value can carry the JSON that differs between the two cases: a failure
+    # makes a sound, a recovery does not. Only strings from this repo go in; never [RESULT_ERRORS] or [RESULT_CONDITIONS],
+    # which may break the JSON.
+    services.gatus.settings.alerting.custom = {
+      url = "${cfg.apiBase}/bot\${TELEGRAM_TOKEN}/sendMessage";
+      method = "POST";
+      headers.Content-Type = "application/json";
+      placeholders.ALERT_TRIGGERED_OR_RESOLVED = {
+        TRIGGERED = ''false,"text":"🔴 Сбой · не отвечает '';
+        RESOLVED = ''true,"text":"✅ Снова в порядке · '';
+      };
+      default-alert = {
+        failure-threshold = 3;
+        success-threshold = 2;
+        send-on-resolved = true;
+      };
+    };
+    assertions = [
+      {
+        assertion = lib.all (e: lib.all (a: a.type == "custom" && a ? provider-override.body) (e.alerts or [])) (config.services.gatus.settings.endpoints or []);
+        message = "telegram-notify.nix: every Gatus alert must come from gatus-alert.nix (type custom, with its own body).";
+      }
+    ];
   };
 }

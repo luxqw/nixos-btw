@@ -38,6 +38,7 @@
   host = "nutrition.${domain}";
   # 3000 is AdGuard's; 3010-3040 are ipp, karakeep, anix and openGym.
   port = 3050;
+  gatusAlert = import ./gatus-alert.nix {inherit lib;};
   api = "http://127.0.0.1:${toString port}";
   user = "opennutrition";
   stateDir = "/var/lib/opennutrition";
@@ -225,14 +226,20 @@ in
           url = "${api}/api/v1/health";
           interval = "1m";
           conditions = ["[STATUS] == 200"];
-          alerts = [{type = "telegram";}];
+          alerts = gatusAlert {
+            where = "homelab, сервер openNutrition";
+            next = "systemctl status opennutrition";
+          };
         }
         {
           name = "opennutrition-web";
           url = "https://${host}/api/v1/health";
           interval = "1m";
           conditions = ["[STATUS] == 200" "[BODY].ok == true"];
-          alerts = [{type = "telegram";}];
+          alerts = gatusAlert {
+            where = "https://${host}, путь телефона: DNS, сертификат, Caddy";
+            next = "systemctl status caddy opennutrition";
+          };
         }
       ];
 
@@ -277,12 +284,10 @@ in
           url = "http://127.0.0.1:${toString config.services.dispatcher-gateway.approval.botPort}/healthz/opennutrition";
           interval = "1m";
           conditions = ["[STATUS] == 200"];
-          alerts = [
-            {
-              type = "telegram";
-              description = "the openNutrition link of life tracking is broken: food totals do not reach the gateway";
-            }
-          ];
+          alerts = gatusAlert {
+            where = "связь шлюза dispatcher с openNutrition";
+            next = "journalctl -u dispatcher-gateway -n 50";
+          };
         }
       ];
     })

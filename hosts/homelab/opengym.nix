@@ -31,6 +31,7 @@
   host = "gym.${domain}";
   # 3000 is AdGuard's; the API listens on every address, so the unit below only lets loopback in or out.
   apiPort = 3040;
+  gatusAlert = import ./gatus-alert.nix {inherit lib;};
   api = "http://127.0.0.1:${toString apiPort}";
   # The only place openGym may connect to: a loopback Caddy site that passes /hooks/opengym on to the gateway.
   hookPort = 37750;
@@ -237,14 +238,20 @@ in {
           url = "${api}/api/health";
           interval = "1m";
           conditions = ["[STATUS] == 200"];
-          alerts = [{type = "telegram";}];
+          alerts = gatusAlert {
+            where = "homelab, сервер openGym";
+            next = "systemctl status opengym-api";
+          };
         }
         {
           name = "opengym-web";
           url = "https://${host}/api/health";
           interval = "1m";
           conditions = ["[STATUS] == 200" "[BODY].ok == true"];
-          alerts = [{type = "telegram";}];
+          alerts = gatusAlert {
+            where = "https://${host}, путь телефона: DNS, сертификат, Caddy";
+            next = "systemctl status caddy opengym-api";
+          };
         }
       ];
 
@@ -290,12 +297,10 @@ in {
           url = "http://127.0.0.1:${toString config.services.dispatcher-gateway.approval.botPort}/healthz/opengym";
           interval = "1m";
           conditions = ["[STATUS] == 200"];
-          alerts = [
-            {
-              type = "telegram";
-              description = "the openGym link of life tracking is broken: workouts and weigh-ins do not reach the gateway";
-            }
-          ];
+          alerts = gatusAlert {
+            where = "связь шлюза dispatcher с openGym";
+            next = "journalctl -u dispatcher-gateway -n 50";
+          };
         }
       ];
     })
