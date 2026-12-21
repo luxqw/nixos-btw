@@ -284,9 +284,7 @@ in {
     # <<< p6-deploy:import <<<
     ./opengym.nix # life tracking 08: openGym server (LAN only) and the gateway openGym link; `stage` inside
     ./opennutrition.nix # life tracking 10: openNutrition server (LAN only); `stage` and `signupOpen` inside
-    ./approved-deploy.nix # 4.4: deploy of an owner-approved commit (nixos-approved-deploy@<sha>)
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
-    ./approved-deploy-probe.nix # 4.4 acceptance A1: /etc/approved-deploy-probe
     ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the Gatus alert text, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
   ];
@@ -308,8 +306,6 @@ in {
     OOMPolicy = "continue";
     OOMScoreAdjust = 250; # a build dies before any service does; the daemon itself stays up
   };
-
-  approvedDeploy.lanAddress = lanIp;
 
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
   # nix daemon; see modules/agent-nix-trust.nix and hosts/legion/agent-switch.nix). Legion trusts
