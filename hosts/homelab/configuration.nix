@@ -304,6 +304,18 @@ in {
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
   ];
 
+  # Deploys build here, next to the services. On 2026-12-21 one rustc took 7 GB while ffmpeg and a test suite ran, and
+  # the kernel killed the build: fewer jobs, lower priority, and a soft memory ceiling for everything nix builds.
+  nix = {
+    settings = {
+      max-jobs = 2;
+      cores = 6;
+    };
+    daemonCPUSchedPolicy = "batch";
+    daemonIOSchedClass = "idle";
+  };
+  systemd.services.nix-daemon.serviceConfig.MemoryHigh = "10G";
+
   approvedDeploy.lanAddress = lanIp;
 
   # lux is NOT a trusted nix user on homelab either (a trusted user is root-equivalent through the
