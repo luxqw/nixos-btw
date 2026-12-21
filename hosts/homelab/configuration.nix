@@ -378,7 +378,6 @@ in {
 
   security.acme = {
     acceptTerms = true;
-    defaults.email = "190406525+luxqw@users.noreply.github.com";
     certs.${domain} = {
       domain = "*.${domain}";
       dnsProvider = "cloudflare";

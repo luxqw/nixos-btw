@@ -5,7 +5,7 @@
 # Names that must not become public (people, businesses, hosts) are rules too, but the list would publish them, so it is
 # not in the repo: <git dir>/info/gitleaks-private.toml, a gitleaks config with `[extend] useDefault = true` and one
 # [[rules]] per kind of name. No such file, no push.
-# It reads the commits' changes and, with the private rules, their messages. A push by URL ($1 is then the URL) counts too.
+# It reads the commits' changes and, with the private rules, their messages, names and addresses. A push by URL ($1 is then the URL) counts too.
 remote=$1
 case "$remote $2" in
   "origin "* | *github.com*) ;;
@@ -40,7 +40,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     exit 1
   fi
   # shellcheck disable=SC2086 # $range is several arguments
-  if ! git log --format='%an%n%B' $range | run_gitleaks stdin -c "$rules" --redact --no-banner --exit-code 1; then
+  if ! git log --format='%an%n%ae%n%cn%n%ce%n%B' $range | run_gitleaks stdin -c "$rules" --redact --no-banner --exit-code 1; then
     echo "pre-push: gitleaks found a private name or a secret in a commit message, or failed; push to $remote refused" >&2
     exit 1
   fi

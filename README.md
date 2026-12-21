@@ -12,7 +12,7 @@ My NixOS flake. Two hosts:
 | `dotfiles/` | live configs, symlinked by home-manager |
 | `secrets/` | [agenix](https://github.com/ryantm/agenix) ciphertext only, see `secrets/README.md` |
 
-This is a personal config without support. It does not build elsewhere as it is: two inputs are private and the secrets are
+This is a personal config without support. It does not build elsewhere as it is: one input is private and the secrets are
 encrypted to my keys. Take the parts you like.
 
 After cloning, turn on the push guard: `git config core.hooksPath .githooks`. It scans what goes to `origin` with gitleaks

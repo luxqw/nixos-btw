@@ -318,11 +318,11 @@
     },
     "nixos-private": {
       "locked": {
-        "lastModified": 1797896919,
-        "narHash": "sha256-zC0wzpsNDd97IyqZnwiy4hABLuR/TpPyF5RopU4lfFQ=",
+        "lastModified": 1797896945,
+        "narHash": "sha256-hgr/nsbvYb9rPHA/EMTpp9+YF4KLMlqaTYLbZMIRnxw=",
         "ref": "main",
-        "rev": "c812318428a1210057b2aa7f941c9ee267b56394",
-        "revCount": 3,
+        "rev": "c58678f1f155383b52363b5964bf0e2bcd87900e",
+        "revCount": 4,
         "type": "git",
         "url": "ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/nixos-private.git"
       },
