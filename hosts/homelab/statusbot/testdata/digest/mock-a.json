@@ -1,0 +1,48 @@
+{
+  "comment": "A synthetic day in the layout «План дня»: the gateway's v3 answer.",
+  "now": "2026-11-22T10:00:00+01:00",
+  "scheduled": true,
+  "gateway": {
+    "version": 3,
+    "top": {"kind": "sp", "text": "полить цветы (висит с 17.11)"},
+    "sections": [
+      {"key": "sp_today", "emoji": "📌", "title": "Сегодня", "order": 10,
+       "items": [{"primary": "Полить цветы", "secondary": "просрочено с 17.11"}], "more": null, "note": null},
+      {"key": "study", "emoji": "🎓", "title": "Учёба", "order": 20,
+       "items": [
+         {"primary": "План повторения ещё не составлен",
+          "link": {"text": "План повторения ещё не составлен", "url": "https://app.t3.codes/threads/env-1/th-0"}},
+         {"primary": "Чт 26.11 18:00 — контрольная, Предмет 1", "secondary": "ауд. 101, задачи 1–5"}],
+       "more": null, "note": null},
+      {"key": "owner", "emoji": "🙋", "title": "Ждут тебя", "order": 40, "items": [
+        {"n": 1, "primary": "Ответь на 9 вопросов да/нет", "secondary": "Поток 1 · с 21.11",
+         "link": {"text": "Поток 1", "url": "https://app.t3.codes/threads/env-1/th-1"}},
+        {"n": 2, "primary": "Войди в «Портал», напиши «вошёл»", "secondary": "Поток 2 · с 21.11",
+         "link": {"text": "Поток 2", "url": "https://app.t3.codes/threads/env-1/th-2"}},
+        {"n": 3, "primary": "Скажи «старт»: сейчас или потом", "secondary": "Поток 3 · с 20.11",
+         "link": {"text": "Поток 3", "url": "https://app.t3.codes/threads/env-1/th-3"}},
+        {"n": 4, "primary": "Купи подписку A", "secondary": "Поток 4", "warn": "срок был 18.11, ещё актуально?",
+         "link": {"text": "Поток 4", "url": "https://app.t3.codes/threads/env-1/th-4"}},
+        {"n": 5, "primary": "Купи подписку B, создай 6 профилей", "secondary": "Поток 5", "warn": "срок был 19.11, ещё актуально?",
+         "link": {"text": "Поток 5", "url": "https://app.t3.codes/threads/env-1/th-5"}}
+       ], "more": null, "note": null},
+      {"key": "promises", "emoji": "🤝", "title": "Новые обещания", "order": 60, "items": [
+        {"n": 1, "primary": "Починить велосипед Анне", "secondary": "Anna, 04.11"},
+        {"n": 2, "primary": "Отдать Борису книгу", "secondary": "17.11"},
+        {"n": 3, "primary": "Проверить проблему с дверью", "secondary": "Boris, 18.11"}
+       ], "more": {"label": "…ещё 1", "items": [{"n": 4, "primary": "Проверить фото от Веры", "secondary": "Vera, 20.11"}]},
+       "note": {"label": "уже в работе: 1", "items": [{"n": 5, "primary": "«Добавить полку в шкаф» → тред «Поток 6»"}]}}
+    ],
+    "failed": [],
+    "buttons": [
+      {"label": "1 · В задачу", "action_id": "a00000000001", "row": 0, "section": "promises"},
+      {"label": "1 · Не надо", "action_id": "a00000000002", "row": 0, "section": "promises"},
+      {"label": "2 · В задачу", "action_id": "a00000000003", "row": 1, "section": "promises"},
+      {"label": "2 · Не надо", "action_id": "a00000000004", "row": 1, "section": "promises"},
+      {"label": "3 · В задачу", "action_id": "a00000000005", "row": 2, "section": "promises"},
+      {"label": "3 · Не надо", "action_id": "a00000000006", "row": 2, "section": "promises"},
+      {"label": "5 · это другое", "action_id": "a00000000007", "row": 3, "section": "promises"}
+    ],
+    "text": "(plain text for a plain reader)", "empty": false, "stale": false, "legion_data": "ok", "as_of": "2026-11-22T08:55:00Z"
+  }
+}
