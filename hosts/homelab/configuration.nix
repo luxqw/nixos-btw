@@ -1028,8 +1028,8 @@ in {
     config = {
       ROCKET_ADDRESS = "127.0.0.1";
       ROCKET_PORT = ports.vaultwarden;
-      SIGNUPS_ALLOWED = true;
-      SIGNUPS_DOMAINS_WHITELIST = "tutamail.com";
+      # No SIGNUPS_DOMAINS_WHITELIST: Vaultwarden lets a whitelisted domain sign up even when signups are off.
+      SIGNUPS_ALLOWED = false;
     };
   };
 
