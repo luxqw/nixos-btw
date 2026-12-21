@@ -321,6 +321,10 @@ in {
     extraPackages = [pkgs.intel-media-driver];
   };
 
+  # Nobody is at the machine: a hung kernel is reset by the hardware watchdog within a minute, a panic reboots after 10 s.
+  systemd.settings.Manager.RuntimeWatchdogSec = "1min";
+  boot.kernel.sysctl."kernel.panic" = 10;
+
   services.fstrim.enable = true;
 
   services.udev.extraRules = ''
