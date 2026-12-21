@@ -666,18 +666,6 @@ in {
     emoji = ["Noto Color Emoji"];
   };
 
-  virtualisation.docker = {
-    enable = true;
-    # Weekly `docker system prune --all`: stopped containers, unused networks, unused images and the
-    # build cache. until=168h goes by creation time (for an image its build date, not when it was
-    # pulled or last used), so an old image goes as soon as no container uses it. Volumes stay.
-    autoPrune = {
-      enable = true;
-      dates = "weekly";
-      flags = ["--all" "--filter=until=168h"];
-    };
-  };
-
   # The platform profile stays "balanced" otherwise, which caps CPU/GPU power on the Legion.
   programs.gamemode = {
     enable = true;
@@ -779,8 +767,16 @@ in {
     inputs.claude-code.overlays.default
   ];
 
+  # The docker group is root without a password, so it would void the YubiKey touch of nixos-agent-switch.
+  assertions = [
+    {
+      assertion = !(builtins.elem "docker" config.users.users.lux.extraGroups || builtins.elem "lux" (config.users.groups.docker.members or []));
+      message = "lux must not be in the docker group: it is root-equivalent.";
+    }
+  ];
+
   users.users.lux = {
-    extraGroups = ["networkmanager" "wheel" "docker" "video" "i2c" "lenovoctl" "wireshark"];
+    extraGroups = ["networkmanager" "wheel" "video" "i2c" "lenovoctl" "wireshark"];
     linger = true;
   };
 
