@@ -95,35 +95,6 @@
 
   retention = ["--keep-daily 7" "--keep-weekly 4" "--keep-monthly 6"];
 
-  dispatcherBackupUnits = ["backup-vaultwarden" "restic-backups-local" "restic-backups-photos" "restic-backups-files" "restic-backups-offsite"];
-  dispatcherWatchedUnits =
-    [
-      "adguardhome"
-      "caddy"
-      "container@pumpkin"
-      "flaresolverr"
-      "gatus"
-      "homepage-dashboard"
-      "immich-machine-learning"
-      "immich-server"
-      "jackett"
-      "jellyfin"
-      "karakeep-web"
-      "karakeep-workers"
-      "navidrome"
-      "opencloud"
-      "paperless-consumer"
-      "paperless-web"
-      "phpfpm-firefly-iii"
-      "qbittorrent"
-      "scrutiny"
-      "syncthing"
-      "torrserver"
-      "vaultwarden"
-      "webdav"
-    ]
-    ++ lib.optionals hubEnabled ["podman-homemusic-hub" "podman-youtube-pot"];
-
   statusbotInbox = "/var/lib/statusbot-inbox";
 
   pumpkin = {
@@ -246,19 +217,6 @@
 
   loopback = port: "http://127.0.0.1:${toString port}";
 
-  # The dispatcher gateway's health endpoints (services.dispatcher-gateway.approval, loopback only, never published).
-  # There is no quiet window (owner decision R3): the endpoints answer 503 and Gatus alerts at any hour;
-  # the soft ones only wait out a legion that is asleep or a failure younger than 15 minutes.
-  dispatcherHealth = config.services.dispatcher-gateway.approval.enable;
-  dispatcherBase = "http://127.0.0.1:${toString config.services.dispatcher-gateway.approval.botPort}";
-  dispatcherEndpoint = name: path: where: next: {
-    inherit name;
-    url = "${dispatcherBase}${path}";
-    interval = "1m";
-    conditions = ["[STATUS] == 200"];
-    alerts = gatusAlert {inherit where next;};
-  };
-
   # Firefly is PHP-FPM with no port of its own; the loopback copy is for Gatus and Homepage.
   firefly = ''
     root * ${config.services.firefly-iii.package}/public
@@ -275,11 +233,7 @@ in {
   imports = [
     ./hardware-configuration.nix
     ./disko.nix
-    inputs.dispatcher.nixosModules.gateway
     ../../modules/agent-nix-trust.nix
-    # >>> p6-deploy:import >>>
-    ./dispatcher-1d.nix
-    # <<< p6-deploy:import <<<
     ./bare-repos.nix # locked inputs fetched by rev from the bare repos after main moved on
     ./telegram-notify.nix # workflow-review D1: one failure rule for all services, the Gatus alert text, the daily check
     ./forgejo.nix # workflow-review D1: private Forgejo (LAN and home WireGuard only) for T3 issues and PRs
@@ -375,44 +329,12 @@ in {
     };
   };
 
-  # MCP gateway for the dispatcher; legion tunnels in as `dispatcher` with this key only.
-  services.dispatcher-gateway = {
-    enable = true;
-    authorizedKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINlCwfdl4s/GjA5OAN/DVGQ0WJjyCTsQjuFDvf42cWur dispatcher-tunnel@legion";
-    # Cloud voice clients (Claude, ChatGPT): OAuth via GitHub, owner only, on
-    # 127.0.0.1 behind Tailscale Funnel :443. The secret goes in by LoadCredential.
-    public = {
-      enable = true;
-      funnel = true;
-      baseUrl = "https://homelab.tail9d9e5b.ts.net";
-      githubClientId = "Ov23lizhZIus3dfj14Yb";
-      githubUserId = 190406525;
-      githubLogin = "luxqw";
-      clientSecretFile = config.age.secrets.dispatcher-github.path;
-    };
-  };
-
-  age.secrets.dispatcher-karakeep = secret "dispatcher-karakeep";
-  services.dispatcher-gateway.karakeep.apiKeyFile = config.age.secrets.dispatcher-karakeep.path;
-  services.dispatcher-gateway.settings = {
-    karakeep.url = loopback ports.karakeep;
-    homelab = {
-      gatus_url = loopback ports.gatus;
-      scrutiny_url = loopback ports.scrutiny;
-      units = dispatcherWatchedUnits;
-      backup_units = dispatcherBackupUnits;
-      disks = ["/" "/srv"];
-      heartbeats.legion = "${statusbotInbox}/legion";
-      max_age_hours = 36;
-    };
-  };
-
-  # Tailscale only for Funnel: public :443 for the dispatcher gateway's cloud
-  # clients. tailscale0 stays untrusted, the tailnet's DNS is ignored (AdGuard
-  # serves this host), and lux may run `tailscale funnel` without sudo.
+  # The tailnet stays (owner decision), with nothing served on it: no Funnel, no serve. tailscale0 stays untrusted, the
+  # tailnet's DNS is ignored (AdGuard serves this host).
   services.tailscale = {
     enable = true;
     disableTaildrop = true;
+    # The operator is left from the Funnel days: lux could publish a port with `tailscale funnel` without sudo.
     extraSetFlags = ["--operator=lux" "--accept-dns=false"];
   };
 
@@ -440,8 +362,6 @@ in {
   };
 
   age.secrets = {
-    dispatcher-github = secret "dispatcher-github";
-    dispatcher-approval-github = secret "dispatcher-approval-github"; # 4.1: approval page login (separate OAuth App on :8443)
     lux-password = secret "lux-password";
     wg-home = secret "wg-home";
     cloudflare = secret "cloudflare";
@@ -666,13 +586,7 @@ in {
             };
           }
         ]
-        ++ lib.optional hubEnabled (local "homemusic" "/healthz")
-        ++ lib.optionals dispatcherHealth [
-          (dispatcherEndpoint "dispatcher-gateway" "/healthz" "шлюз dispatcher: голосовые заметки и одобрения" "systemctl status dispatcher-gateway")
-          (dispatcherEndpoint "dispatcher-legion" "/healthz/legion" "ядро work на legion, порог 15 минут без ответа" "work status")
-          (dispatcherEndpoint "dispatcher-queue" "/healthz/queue" "очередь голосовых заметок шлюза dispatcher" "journalctl -u dispatcher-gateway -n 50")
-          (dispatcherEndpoint "dispatcher-grant" "/healthz/grant" "доступ шлюза dispatcher к T3 на legion" "dispatcher-t3-login --install")
-        ];
+        ++ lib.optional hubEnabled (local "homemusic" "/healthz");
     };
   };
 
