@@ -109,25 +109,6 @@
         "type": "github"
       }
     },
-    "dispatcher": {
-      "inputs": {
-        "nixpkgs": "nixpkgs_3"
-      },
-      "locked": {
-        "lastModified": 1796874617,
-        "narHash": "sha256-lRIOdnJJEc3+9oMEyc3woQ0DueVXG9SnlBuDCNzPAkY=",
-        "ref": "main",
-        "rev": "21202f6f7ab16f4e3866fd46a9a661d1d8eee24b",
-        "revCount": 391,
-        "type": "git",
-        "url": "ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/dispatcher.git"
-      },
-      "original": {
-        "ref": "main",
-        "type": "git",
-        "url": "ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/dispatcher.git"
-      }
-    },
     "dux-greeter": {
       "inputs": {
         "dank-qml-common": "dank-qml-common",
@@ -399,22 +380,6 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1790822859,
-        "narHash": "sha256-69xHQhAeMAD2wDXO7T2pcOZIF9Sga2W+JkmY2a11Ops=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "c59305bab2065cfecc4944690d9eedbb56f3a9fa",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "c59305bab2065cfecc4944690d9eedbb56f3a9fa",
-        "type": "github"
-      }
-    },
-    "nixpkgs_4": {
-      "locked": {
         "lastModified": 1797460341,
         "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
         "owner": "nixos",
@@ -429,7 +394,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1787631388,
         "narHash": "sha256-vMiXptXarfSdJb1Gkc+FYVOAibuBRj7qxGa8z68q1Uw=",
@@ -445,7 +410,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_6": {
+    "nixpkgs_5": {
       "locked": {
         "lastModified": 1797189117,
         "narHash": "sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=",
@@ -464,7 +429,7 @@
     "pre-commit-hooks": {
       "inputs": {
         "flake-compat": "flake-compat_3",
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_4"
       },
       "locked": {
         "lastModified": 1793686154,
@@ -512,12 +477,11 @@
         "claude-code": "claude-code",
         "clin": "clin",
         "disko": "disko",
-        "dispatcher": "dispatcher",
         "dux-greeter": "dux-greeter",
         "dux-shell": "dux-shell",
         "elyprismlauncher": "elyprismlauncher",
         "home-manager": "home-manager",
-        "nixpkgs": "nixpkgs_4",
+        "nixpkgs": "nixpkgs_3",
         "pumpkin": "pumpkin",
         "t3-code-nix": "t3-code-nix",
         "zen-browser": "zen-browser"
@@ -566,7 +530,7 @@
     "zen-browser": {
       "inputs": {
         "home-manager": "home-manager_2",
-        "nixpkgs": "nixpkgs_6"
+        "nixpkgs": "nixpkgs_5"
       },
       "locked": {
         "lastModified": 1797404252,

@@ -334,8 +334,7 @@ in {
   services.tailscale = {
     enable = true;
     disableTaildrop = true;
-    # The operator is left from the Funnel days: lux could publish a port with `tailscale funnel` without sudo.
-    extraSetFlags = ["--operator=lux" "--accept-dns=false"];
+    extraSetFlags = ["--operator=" "--accept-dns=false"];
   };
 
   # A touch on the YubiKey, through the agent legion forwards, stands in for
@@ -1042,7 +1041,7 @@ in {
     };
   };
 
-  # git: the dispatcher flake input is fetched over ssh as lux (git+ssh://lux@homelab/...), which runs
+  # git: the bare repos in ~/repos are pushed and fetched over ssh as lux, which runs
   # git-upload-pack from the login PATH here. It used to come from lux's imperative nix profile.
   environment.systemPackages = [disc pkgs.git];
 
@@ -1196,7 +1195,7 @@ in {
     repository = "sftp:storagebox:restic";
     passwordFile = config.age.secrets.restic.path;
     initialize = true;
-    paths = ["/var/lib" photos cloud "/srv/sync" music t3Latest];
+    paths = ["/var/lib" photos cloud "/srv/sync" music t3Latest "/home/lux/repos"];
     exclude = [
       "/var/lib/systemd/coredump"
       "/var/lib/containers"

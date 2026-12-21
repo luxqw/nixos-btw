@@ -41,8 +41,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
-    # Own nixpkgs pin on purpose: fastmcp is broken in this flake's revision.
-    dispatcher.url = "git+ssh://lux@homelab.rakhmatullin.dev/home/lux/repos/dispatcher.git?ref=main";
   };
 
   outputs = inputs @ {
