@@ -34,7 +34,6 @@
   ports = {
     adguard = 3000;
     beszel = 8090;
-    couchdb = 5984;
     firefly = 8084;
     flaresolverr = 8191;
     forgejo = 3070; # hosts/homelab/forgejo.nix (HTTP_PORT)
@@ -102,7 +101,6 @@
       "adguardhome"
       "caddy"
       "container@pumpkin"
-      "couchdb"
       "flaresolverr"
       "gatus"
       "homepage-dashboard"
@@ -468,7 +466,6 @@ in {
     restic = secret "restic";
     harmonia = secret "harmonia";
     caddy-auth = secret "caddy-auth";
-    couchdb-admin = secret "couchdb-admin" // {owner = "couchdb";};
     webdav = secret "webdav";
     rutracker = secret "rutracker";
     syncthing-cert = secret "syncthing-cert" // {owner = "syncthing";};
@@ -519,7 +516,6 @@ in {
             serverAliases = ["share.${domain}:${toString publicPort}"];
           };
         "cloud.${domain}" = proxy ports.opencloud;
-        "couch.${domain}" = proxy ports.couchdb;
         "dav.${domain}" = proxy ports.webdav;
         "music.${domain}" = proxy ports.navidrome;
         "docs.${domain}" = proxy ports.paperless;
@@ -644,7 +640,6 @@ in {
           (local "immich" "/api/server/ping")
           (listening "ipp")
           (listening "opencloud")
-          (local "couchdb" "/_up")
           (listening "webdav")
           (local "navidrome" "/ping")
           (listening "paperless")
@@ -1100,35 +1095,6 @@ in {
       MAIL_MAILER = "log";
       ENABLE_EXCHANGE_RATES = "true";
       ENABLE_EXTERNAL_RATES = "true";
-    };
-  };
-
-  services.couchdb = {
-    enable = true;
-    bindAddress = "127.0.0.1";
-    port = ports.couchdb;
-    extraConfigFiles = [config.age.secrets.couchdb-admin.path];
-    extraConfig = {
-      couchdb = {
-        single_node = true;
-        max_document_size = 50000000;
-      };
-      chttpd = {
-        require_valid_user_except_for_up = true;
-        max_http_request_size = 4294967296;
-        enable_cors = true;
-      };
-      httpd = {
-        WWW-Authenticate = ''Basic realm="couchdb"'';
-        enable_cors = true;
-      };
-      cors = {
-        origins = "app://obsidian.md,capacitor://localhost,http://localhost";
-        credentials = true;
-        headers = "accept, authorization, content-type, origin, referer";
-        methods = "GET,PUT,POST,HEAD,DELETE";
-        max_age = 3600;
-      };
     };
   };
 
