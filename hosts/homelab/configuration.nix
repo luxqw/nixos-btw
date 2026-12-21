@@ -1109,6 +1109,10 @@ in {
           };
         };
       };
+      # nixpkgs sets StartLimitIntervalSec in [Service], where systemd ignores it, so a crash loop never ended. In [Unit]
+      # the fifth failed start within 2 minutes leaves the unit failed.
+      systemd.services.pumpkin.startLimitIntervalSec = 120;
+      systemd.services.pumpkin.serviceConfig.StartLimitIntervalSec = lib.mkForce [];
       systemd.services.pumpkin.preStart = let
         ops = pkgs.writeText "ops.json" (builtins.toJSON [
           {
