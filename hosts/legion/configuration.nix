@@ -337,12 +337,13 @@ in {
   networking.networkmanager.enable = true;
   # Wi-Fi power save made idle gateway ping spike to 118 ms (avg 20 ms vs 15 ms under load).
   networking.networkmanager.wifi.powersave = false;
-  # The phone on the home LAN: LocalSend (53317, UDP for discovery) and T3 Code's
-  # network access (3773). Physical links only, not the tunnels.
-  networking.firewall.interfaces = lib.genAttrs ["wlp4s0" "eno1"] (_: {
-    allowedTCPPorts = [53317 3773];
-    allowedUDPPorts = [53317];
-  });
+  # The phone on the home LAN: LocalSend (53317, UDP for discovery) and T3 Code's network access (3773). Only the
+  # physical links and only from the home subnet, so another Wi-Fi does not reach them unless it uses the same range.
+  # Away from home the phone goes through T3 Connect. The firewall flushes nixos-fw on reload, so no stop commands.
+  networking.firewall.extraCommands = lib.concatMapStrings (link: ''
+    iptables -w -A nixos-fw -i ${link} -s 192.168.1.0/24 -p tcp -m multiport --dports 3773,53317 -j nixos-fw-accept
+    iptables -w -A nixos-fw -i ${link} -s 192.168.1.0/24 -p udp --dport 53317 -j nixos-fw-accept
+  '') ["wlp4s0" "eno1"];
 
   services.zerotierone = {
     enable = true;
