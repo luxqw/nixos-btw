@@ -1332,6 +1332,7 @@ in {
       inputs.zen-browser.packages.${system}.default
       telegram-desktop
       discordFixed
+      (callPackage ./discord-phoenix {})
       obsidian
       obsidian-plugins
       onlyoffice-desktopeditors
