@@ -12,7 +12,7 @@
 
   cleanup = pkgs.writeShellApplication {
     name = "agent-cleanup";
-    runtimeInputs = with pkgs; [coreutils findutils gawk git gnugrep go nodejs procps sqlite nix uv util-linux systemd];
+    runtimeInputs = with pkgs; [coreutils findutils gawk gnugrep go nodejs procps nix uv util-linux systemd];
     text = ''
       mode=''${1:-normal}
       dry=''${CLEANUP_DRY_RUN:-0}
@@ -23,12 +23,8 @@
         echo "agent-cleanup: locked, another run is active"
         exit 0
       fi
-      repo=''${CLEANUP_REPO:-${home}/Documents/projects/dispatcher}
-      wtroot=''${CLEANUP_WORKTREES:-${home}/.t3/worktrees/dispatcher}
-      db=${home}/.t3/userdata/statev2.sqlite
       now=$(date +%s)
-      today=$(date +%F)
-      n_codex=0 n_wt=0 n_br=0 n_tag=0 n_tr=0 n_skip=0
+      n_codex=0 n_tr=0
 
       exec 3>&1 # dry-run lines stay visible where a caller discards the command's own output
       run() { if [ "$dry" = 1 ]; then echo "dry-run: $*" >&3; else "$@"; fi; }
@@ -50,7 +46,7 @@
       done < <(find ${home}/.codex/.tmp/bundled-marketplaces -maxdepth 1 -name 'openai-bundled.staging-*' -mtime +1 2>/dev/null;
                find ${home}/.codex/.tmp -maxdepth 1 -name 'git-*' -mtime +1 2>/dev/null)
 
-      # 2b. regenerable caches. Never touched: ~/.cache/whisper-cpp (voxtype models), ~/Downloads,
+      # 2b. regenerable caches. Never touched: ~/.cache/whisper-cpp (speech models), ~/Downloads,
       # ~/Backups, Steam, Trash, the T3 DB; nothing outside $HOME except the nix GC above.
       have() { command -v "$1" >/dev/null 2>&1; }
       proc_running() { pgrep -u "$(id -u)" -x -- "$1" >/dev/null 2>&1; }
@@ -129,128 +125,7 @@
         if chromium_running; then echo "chromium running: cache kept"; else wipe_dir ${home}/.cache/chromium; fi
       fi
 
-      # 3. merged, clean, old, unlinked dispatcher worktrees, then merged branches without a worktree.
-      # Merged = an ancestor of main, or every commit has a patch-equivalent in main (rebased or
-      # cherry-picked). git cherry skips merge commits, so a branch carrying its own merges only counts
-      # as an ancestor. A failing git command means "not merged".
-      merged() {
-        local c m
-        git -C "$repo" merge-base --is-ancestor "refs/heads/$1" refs/heads/main 2>/dev/null && return 0
-        m=$(git -C "$repo" rev-list --merges --count "refs/heads/main..refs/heads/$1" 2>/dev/null) || return 1
-        [ "$m" = 0 ] || return 1
-        c=$(git -C "$repo" cherry refs/heads/main "refs/heads/$1" 2>/dev/null) || return 1
-        ! grep -q '^+' <<<"$c"
-      }
-      old_enough() { # the branch tip is more than 7 days old
-        local ct
-        ct=$(git -C "$repo" log -1 --format=%ct "refs/heads/$1" -- 2>/dev/null) || return 1
-        [ $((now - ct)) -gt 604800 ]
-      }
-      archive_tag() { # sets $tag
-        tag="archive/$today/$1"
-        if git -C "$repo" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then tag="$tag-$(date +%H%M%S)"; fi
-        run git -C "$repo" tag "$tag" "refs/heads/$1"
-      }
-      # $1 is a whole line of $2. No pipe: under pipefail, grep -q closing it early reads as "not found".
-      listed() { [[ $'\n'$2$'\n' == *$'\n'"$1"$'\n'* ]]; }
-      t3_open() { # one column of the open T3 threads
-        sqlite3 -readonly "$db" "select json_extract(payload_json,'\$.$1') from orchestration_v2_projection_threads where archived_at is null and deleted_at is null and json_extract(payload_json,'\$.settledAt') is null and json_extract(payload_json,'\$.$1') is not null" 2>/dev/null
-      }
-      # Clean = no changes, and no ignored files besides test dirs, caches and build links.
-      wt_clean() {
-        local l p b
-        while IFS= read -r l; do
-          case $l in
-            "!! "*)
-              p=''${l#"!! "}; p=''${p%/}; b=''${p##*/}
-              case $b in .pt* | .pytest_cache | __pycache__ | node_modules | result*) ;; *) return 1 ;; esac ;;
-            *) return 1 ;;
-          esac
-        done < <(git -C "$1" status --porcelain --ignored 2>/dev/null || echo dirty)
-        return 0
-      }
-
-      if [ -d "$repo/.git" ] || [ -f "$repo/.git" ]; then
-        mainbranch=$(git -C "$repo" symbolic-ref -q --short HEAD || true)
-        open_links=$(t3_open worktreePath) && open_branches=$(t3_open branch) && links_ok=1 || links_ok=0
-        if [ "$links_ok" = 1 ]; then
-          # metadata of worktrees whose directory is gone (e.g. /dev/shm after a reboot)
-          if [ "$dry" = 1 ]; then
-            git -C "$repo" worktree prune --dry-run --verbose 2>&1 | awk '{print "dry-run: worktree prune: " $0}' || true
-          else
-            git -C "$repo" worktree prune --verbose || echo "worktree prune failed"
-          fi
-          path="" branch="" locked=0
-          while IFS= read -r line || [ -n "$path" ]; do
-            case $line in
-              "worktree "*) path=''${line#worktree } branch="" locked=0 ;;
-              "branch refs/heads/"*) branch=''${line#branch refs/heads/} ;;
-              locked* | prunable*) locked=1 ;;
-              "")
-                if [ -n "$path" ] && [ -n "$branch" ] && [ "$locked" = 0 ]; then
-                  case $path in "$wtroot"/*)
-                    skip=1
-                    case $branch in main | master | "$mainbranch") ;; *)
-                      if merged "$branch" \
-                        && wt_clean "$path" \
-                        && ! listed "$path" "$open_links" \
-                        && old_enough "$branch"; then
-                        skip=0
-                      fi ;;
-                    esac
-                    if [ "$skip" = 0 ]; then
-                      if ! archive_tag "$branch"; then
-                        echo "worktree $path: tag failed, kept"; n_skip=$((n_skip + 1))
-                      elif ! run git -C "$repo" worktree remove "$path"; then
-                        echo "worktree $path: remove failed, kept"
-                        run git -C "$repo" tag -d "$tag" >/dev/null || true
-                        n_skip=$((n_skip + 1))
-                      else
-                        run git -C "$repo" branch -D "$branch" >/dev/null || echo "branch $branch: delete failed"
-                        n_wt=$((n_wt + 1))
-                      fi
-                    else
-                      n_skip=$((n_skip + 1))
-                    fi ;;
-                  esac
-                elif [ -n "$path" ]; then
-                  case $path in "$wtroot"/*) n_skip=$((n_skip + 1)) ;; esac
-                fi
-                path="" branch="" locked=0 ;;
-            esac
-          done < <(git -C "$repo" worktree list --porcelain; echo)
-
-          # merged, old branches that no worktree holds and no open T3 thread names: tag, then delete
-          wt_branches=$(git -C "$repo" worktree list --porcelain | awk 'BEGIN { RS = ""; FS = "\n" }
-            { b = ""; p = 0; for (i = 1; i <= NF; i++) { if ($i ~ /^branch refs\/heads\//) b = substr($i, 19); if ($i ~ /^prunable/) p = 1 }
-              if (b != "" && !p) print b }')
-          while IFS= read -r b; do
-            case $b in "" | main | master | "$mainbranch") continue ;; esac
-            if listed "$b" "$wt_branches" || listed "$b" "$open_branches"; then continue; fi
-            if ! old_enough "$b" || ! merged "$b"; then continue; fi
-            if ! archive_tag "$b"; then
-              echo "branch $b: tag failed, kept"
-            elif ! run git -C "$repo" branch -D "$b" >/dev/null; then
-              echo "branch $b: delete failed"
-              run git -C "$repo" tag -d "$tag" >/dev/null || true
-            else
-              n_br=$((n_br + 1))
-            fi
-          done < <(git -C "$repo" for-each-ref --format='%(refname:lstrip=2)' refs/heads)
-        else
-          echo "worktrees: T3 DB unreadable, skipped"
-        fi
-        # archive tags older than 30 days (date is in the tag name)
-        while IFS= read -r t; do
-          d=''${t#archive/}; d=''${d%%/*}
-          ts=$(date -d "$d" +%s 2>/dev/null) || continue
-          if [ $((now - ts)) -gt 2592000 ]; then
-            if run git -C "$repo" tag -d "$t" >/dev/null; then n_tag=$((n_tag + 1)); fi
-          fi
-        done < <(git -C "$repo" tag -l 'archive/*')
-      fi
-
-      # 4. transcripts: 60 days local (30 in low mode), no offsite copy (owner decision DP-7)
+      # 3. transcripts: 60 days local (30 in low mode), no offsite copy (owner decision DP-7)
       tr_days=60
       [ "$mode" = low ] && tr_days=30
       for dir in ${home}/.claude/projects ${home}/.codex/sessions ${home}/.codex/archived_sessions; do
@@ -293,7 +168,7 @@
         if [ "$mode" = low ]; then echo "$now $avail_before $avail_after" >"$state/agent-cleanup-low.state"; fi
       fi
 
-      echo "agent-cleanup: mode=$mode dry=$dry freed_mb=$freed_mb codex_tmp=$n_codex worktrees_removed=$n_wt worktrees_kept=$n_skip branches_deleted=$n_br archive_tags_deleted=$n_tag transcripts_deleted=$n_tr top_growers: $growers"
+      echo "agent-cleanup: mode=$mode dry=$dry freed_mb=$freed_mb codex_tmp=$n_codex transcripts_deleted=$n_tr top_growers: $growers"
     '';
   };
 
@@ -332,39 +207,13 @@
   };
 
   # Starts agent-cleanup in low mode when /home is below DISK_LOW_GB (default 15).
-  # /nix only notifies (below DISK_LOW_NIX_GB, default 10): nix frees it itself (min-free 5 GiB up to
-  # max-free 15 GiB, plus the daily nh clean), and the daemon's collection can hit a running build,
-  # so the notice comes halfway, before that starts.
+  # /nix is left alone: nix frees it itself (min-free, the daily nh clean) and legion-watch reports it when low.
   diskWatch = pkgs.writeShellApplication {
     name = "disk-watch";
     runtimeInputs = with pkgs; [coreutils gawk];
     text = ''
       state=''${AGENT_STATE_DIR:-${home}/.local/state}
       now=$(date +%s)
-
-      # /nix: tell the phone once a day, or again when it fell another 1 GB.
-      nix_min=''${DISK_LOW_NIX_GB:-10}
-      nix_avail=$(df -B1 --output=avail /nix 2>/dev/null | tail -n 1 | tr -d ' ' || true)
-      case $nix_avail in
-        "" | *[!0-9]*) ;;
-        *)
-          if awk -v a="$nix_avail" -v m="$nix_min" 'BEGIN { exit !(a < m * 1073741824) }'; then
-            n_ts=0 n_avail=0
-            if [ -r "$state/disk-watch-nix.state" ]; then read -r n_ts n_avail <"$state/disk-watch-nix.state" || true; fi
-            if [ $((now - n_ts)) -ge 86400 ] || [ "$nix_avail" -le $((n_avail - 1073741824)) ]; then
-              free=$(awk -v a="$nix_avail" 'BEGIN { printf "%.1f", a / 1073741824 }')
-              echo "disk-watch: /nix has $free GB free (< $nix_min GB), notifying"
-              if "''${DISK_NOTIFY_BIN:-/etc/profiles/per-user/lux/bin/work}" notify --kind disk-low --key disk-nix --text "$free GB"; then
-                mkdir -p "$state"
-                echo "$now $nix_avail" >"$state/disk-watch-nix.state"
-              else
-                echo "disk-watch: notify failed"
-              fi
-            fi
-          else
-            rm -f "$state/disk-watch-nix.state"
-          fi ;;
-      esac
 
       min=''${DISK_LOW_GB:-15}
       avail=$(df -B1 --output=avail ${home} | tail -n 1 | tr -d ' ')
@@ -441,7 +290,7 @@ in {
   home-manager.users.lux = {
     systemd.user.services = {
       agent-cleanup = {
-        Unit.Description = "Weekly agent cleanup (nix GC, temp dirs, worktrees, transcripts)";
+        Unit.Description = "Weekly agent cleanup (nix GC, temp dirs, caches, transcripts)";
         Service = {
           Type = "oneshot";
           ExecStart = lib.getExe cleanup;
@@ -461,7 +310,7 @@ in {
         };
       };
       disk-watch = {
-        Unit.Description = "Start low-mode cleanup when /home is nearly full, report a nearly full /nix";
+        Unit.Description = "Start low-mode cleanup when /home is nearly full";
         Service = {
           Type = "oneshot";
           ExecStart = lib.getExe diskWatch;
