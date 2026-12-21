@@ -90,6 +90,8 @@
   filesRepo = "/var/backup/files";
   vaultwardenBackup = "/var/lib/backups/vaultwarden";
   forgejoDump = "/var/lib/forgejo/dump/forgejo-dump.tar";
+  # One hard link to the newest dump of legion's T3 state DB (legion's t3-db-snapshot writes it); only this goes off-site.
+  t3Latest = "/home/lux/backups/t3-latest";
 
   storagebox = lib.importJSON ../storagebox.json;
 
@@ -1335,7 +1337,7 @@ in {
     repository = "sftp:storagebox:restic";
     passwordFile = config.age.secrets.restic.path;
     initialize = true;
-    paths = ["/var/lib" photos cloud "/srv/sync" music];
+    paths = ["/var/lib" photos cloud "/srv/sync" music t3Latest];
     exclude = [
       "/var/lib/systemd/coredump"
       "/var/lib/containers"
@@ -1350,6 +1352,15 @@ in {
     pruneOpts = retention;
     checkOpts = ["--read-data-subset=5%"];
   };
+
+  # restic fails on a missing path, so the directory exists before legion first writes to it.
+  systemd.tmpfiles.settings."10-t3-latest" = lib.genAttrs ["/home/lux/backups" t3Latest] (_: {
+    d = {
+      user = "lux";
+      group = "users";
+      mode = "0700";
+    };
+  });
 
   age.secrets.storagebox-key = secret "storagebox-key";
 
