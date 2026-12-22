@@ -22,8 +22,8 @@ import sys
 import time
 
 LIMIT_SECS = 55 * 60
-TITLE = "Встань и пройдись"
-MESSAGE = f"Ты за компьютером уже {LIMIT_SECS // 60} минут"
+TITLE = "Get up and walk"
+MESSAGE = f"You have been at the computer for {LIMIT_SECS // 60} minutes"
 AWAY_SECS = 60
 IDLE_SECS = 5 * 60
 TICK_SECS = 15
@@ -110,7 +110,7 @@ def notify():
     # Transient: a popup only, so repeats do not pile up in the notification centre. (--replace-id would not do: the
     # server picks the ids, and replacing a notification it still holds shows no new popup.)
     # `material:` names are drawn by DMS in its own icon font and theme colour.
-    command = ["notify-send", "--app-name=Перерыв", "--icon=material:directions_walk", "--transient", TITLE, MESSAGE]
+    command = ["notify-send", "--app-name=Break", "--icon=material:directions_walk", "--transient", TITLE, MESSAGE]
     try:
         subprocess.run(command, check=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:

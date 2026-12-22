@@ -576,7 +576,7 @@ in {
     serviceConfig = {
       Type = "oneshot";
       User = "lux";
-      ExecStart = "${pkgs.libnotify}/bin/notify-send -u critical -a \"Резервная копия\" -i material:error \"Сбой резервного копирования\" \"Подробности: journalctl -u %i\"";
+      ExecStart = "${pkgs.libnotify}/bin/notify-send -u critical -a \"Backup\" -i material:error \"Backup failed\" \"Details: journalctl -u %i\"";
     };
   };
 

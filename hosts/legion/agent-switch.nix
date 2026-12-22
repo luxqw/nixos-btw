@@ -449,9 +449,9 @@
         # The touch cannot be bound to this request (any touch given while the unit waits completes
         # it), so the notice says what is being approved and when to touch at all.
         # The popup shows two lines; the rest unfolds. The journal line above has all of it.
-        msg="Версия ''${rev:0:8}, жду до $touch_until. Не ждёшь обновления — не касайся"$'\n'"''${rev:0:12} → ''${new_sys:11:12}. $summary"
-        title="Коснись YubiKey"
-        notice=(-u critical -a "Обновление ноутбука" -i material:security_key --transient)
+        msg="Version ''${rev:0:8}, waiting until $touch_until. Not expecting an update? Do not touch"$'\n'"''${rev:0:12} → ''${new_sys:11:12}. $summary"
+        title="Touch your YubiKey"
+        notice=(-u critical -a "System update" -i material:security_key --transient)
         # The notice lives in its own unit of the owner and is closed when the unit stops: `--wait` makes notify-send
         # close it on SIGINT. RuntimeMaxSec is for a run that is cut off before it can stop the unit.
         notice_unit=nixos-agent-switch-touch-$$

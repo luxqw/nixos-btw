@@ -265,11 +265,11 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(
             sent,
             [
-                "--app-name=Перерыв",
+                "--app-name=Break",
                 "--icon=material:directions_walk",
                 "--transient",
-                "Встань и пройдись",
-                "Ты за компьютером уже 55 минут",
+                "Get up and walk",
+                "You have been at the computer for 55 minutes",
             ],
         )
         self.assertEqual(

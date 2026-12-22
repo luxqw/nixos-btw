@@ -153,9 +153,9 @@
 
       for arg in "$@"; do
         if send "$arg"; then
-          notify-send -a "Торрент" -i material:download_done "Отправлен на homelab" "''${arg:0:80}"
+          notify-send -a "Torrent" -i material:download_done "Sent to homelab" "''${arg:0:80}"
         else
-          notify-send -a "Торрент" -i material:error -u critical "homelab не принял торрент" "''${arg:0:80}"
+          notify-send -a "Torrent" -i material:error -u critical "homelab rejected the torrent" "''${arg:0:80}"
         fi
       done
     '';

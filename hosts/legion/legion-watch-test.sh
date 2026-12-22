@@ -126,7 +126,7 @@ check "no network: silent" "$(notes)/$(sent)" 0/0
 for _ in 1 2 3 4; do FAKE_GW_MAC=$away FAKE_WG=up FAKE_NET=down run; done
 check "tunnel up but no internet: silent" "$(notes)/$(sent)" 0/0
 for _ in 1 2 3; do FAKE_GW_MAC=$away FAKE_WG=up run; done
-check "tunnel up with internet: counted" "$(notes)/$(sent)/$(has "$NOTIFY_LOG" "через домашний туннель")" 1/1/yes
+check "tunnel up with internet: counted" "$(notes)/$(sent)/$(has "$NOTIFY_LOG" "through the home tunnel")" 1/1/yes
 reset
 for _ in 1 2 3 4; do FAKE_GW_MAC=$away FAKE_WG=up FAKE_UP=10.100.0.1 run; done
 check "answering through the tunnel is up" "$(notes)/$(sent)" 0/0
@@ -182,11 +182,11 @@ reset
 up
 check "enough space: silent" "$(notes)" 0
 FAKE_HOME_GB=14 up
-check "/home under 15 GB notifies" "$(notes)/$(has "$NOTIFY_LOG" "Мало места на /home | Свободно 14,0 ГБ")" 1/yes
+check "/home under 15 GB notifies" "$(notes)/$(has "$NOTIFY_LOG" "Low disk space on /home | 14.0 GB free")" 1/yes
 FAKE_HOME_GB=3 up
 check "once per day per mount" "$(notes)" 1
 FAKE_HOME_GB=3 FAKE_NIX_GB=9 up
-check "the other mount has its own notice" "$(notes)/$(has "$NOTIFY_LOG" "Мало места на /nix")" 2/yes
+check "the other mount has its own notice" "$(notes)/$(has "$NOTIFY_LOG" "Low disk space on /nix")" 2/yes
 echo 2000-01-01 >"$tmp/state/disk-low-home"
 FAKE_HOME_GB=3 up
 check "the next day it notifies again" "$(notes)" 3
@@ -201,8 +201,8 @@ reset
 up
 check "nothing failed: silent" "$(notes)/$(has "$tmp/out" "units:")" 0/no
 FAKE_FAILED='a.service app-x\x2dy.service' up
-check "one notice per failed unit" "$(notes)/$(has "$NOTIFY_LOG" "Сбой юнита a.service")" 2/yes
-check "a backslash in the name survives" "$(has "$NOTIFY_LOG" 'app-x\x2dy.service |')" yes
+check "one notice per failed unit" "$(notes)/$(has "$NOTIFY_LOG" "a.service failed")" 2/yes
+check "a backslash in the name survives" "$(has "$NOTIFY_LOG" 'app-x\x2dy.service failed |')" yes
 FAKE_FAILED='a.service app-x\x2dy.service' up
 check "the same units: silent the rest of the day" "$(notes)" 2
 echo 2000-01-01 >"$tmp/state/units/a.service"
@@ -232,8 +232,8 @@ dry
 dry
 FAKE_HOME_GB=3 FAKE_FAILED=a.service dry
 sed 's/^/     | /' "$tmp/out"
-check "dry run shows disk" "$(has "$tmp/out" "DRY notify-send -u critical: Мало места на /home")" yes
-check "dry run shows units" "$(has "$tmp/out" "DRY notify-send -u critical: Сбой юнита a.service")" yes
+check "dry run shows disk" "$(has "$tmp/out" "DRY notify-send -u critical: Low disk space on /home")" yes
+check "dry run shows units" "$(has "$tmp/out" "DRY notify-send -u critical: a.service failed")" yes
 check "dry run shows homelab" "$(has "$tmp/out" "DRY telegram crit: homelab не отвечает")" yes
 check "dry run delivers nothing" "$(notes)/$(sent)" 0/0
 

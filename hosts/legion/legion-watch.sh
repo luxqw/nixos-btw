@@ -1,5 +1,6 @@
 # legion-watch: the one model-free watcher that has to run on legion (a user timer, every 10 minutes). Three checks,
 # each independent of the others:
+# Desktop notices are in English like the desktop itself, Telegram messages in Russian.
 #   homelab   does homelab answer? A host cannot report its own death. Up = sshd at its LAN or `home` WireGuard address
 #             shows homelab's host key. A failure counts only on the home LAN (the default gateway is the one seen
 #             there while homelab answered) or with the `home` tunnel up and internet behind it, so travel is silent.
@@ -49,7 +50,7 @@ desktop() { # urgency icon title body (icon: a Material Symbols name, drawn by D
     echo "DRY notify-send -u $1: $3 | $4"
     return 0
   fi
-  timeout 15 "$notify" -u "$1" -a "Состояние системы" -i "material:$2" "$3" "$4"
+  timeout 15 "$notify" -u "$1" -a "System health" -i "material:$2" "$3" "$4"
 }
 
 env_value() { # NAME: the value from the secret's KEY=value lines, never printed to the journal
@@ -151,13 +152,13 @@ counted_from() { # prints why a failure counts here (LAN or tunnel); fails when 
 
 check_homelab() {
   local count_file="$state_dir/homelab-failures" alert_desktop="$state_dir/homelab-alerted-desktop"
-  local alert_telegram="$state_dir/homelab-alerted-telegram" from prev=0 count fact next
+  local alert_telegram="$state_dir/homelab-alerted-telegram" from prev=0 count fact next checks hint
   if [[ -z "$homelab_key" ]]; then
     say "homelab: no expected host key, cannot check"
     return 1
   fi
   if homelab_up; then
-    if [[ -e "$alert_desktop" ]] && desktop normal check_circle "homelab снова отвечает" "Виден с legion."; then
+    if [[ -e "$alert_desktop" ]] && desktop normal check_circle "homelab is back" "It answers again."; then
       rm -f "$alert_desktop"
     fi
     if [[ -e "$alert_telegram" ]] && telegram ok "homelab отвечает" "homelab — снова виден с legion" ""; then
@@ -180,10 +181,14 @@ check_homelab() {
   ((count >= threshold)) || return 0
   fact="не отвечает $count проверки подряд (~$((count * 10)) мин) $from"
   next="Проверь питание и сеть homelab."
+  checks="$count checks in a row (~$((count * 10)) min)" hint="Check its power and network."
   # The tunnel interface exists even when a foreign network drops WireGuard or the home uplink is down.
-  if [[ "$from" == *туннель* ]]; then next="Проверь homelab и домашний интернет; чужая сеть могла закрыть WireGuard."; fi
+  if [[ "$from" == *туннель* ]]; then
+    next="Проверь homelab и домашний интернет; чужая сеть могла закрыть WireGuard."
+    hint="Checked through the home tunnel: also check the home internet, or this network blocks WireGuard."
+  fi
   if [[ ! -e "$alert_desktop" ]] &&
-    desktop critical dns "homelab не отвечает" "Homelab $fact. $next"; then
+    desktop critical dns "homelab is not responding" "No answer to $checks. $hint"; then
     touch "$alert_desktop"
   fi
   if [[ ! -e "$alert_telegram" ]] &&
@@ -212,7 +217,7 @@ check_disk() {
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
     free=$(LC_ALL=C awk -v a="$avail" 'BEGIN { printf "%.1f", a / 1073741824 }')
     say "disk: $mount has $free GB free (< $min GB)"
-    if desktop critical hard_drive "Мало места на $mount" "Свободно ${free/./,} ГБ, порог $min ГБ."; then
+    if desktop critical hard_drive "Low disk space on $mount" "$free GB free, the limit is $min GB."; then
       echo "$today" >"$stamp"
     fi
   done
@@ -237,7 +242,7 @@ check_units() {
     say "units: $unit failed"
     stamp="$state_dir/units/$unit"
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
-    if desktop critical error "Сбой юнита $unit" "Подробности: journalctl --user -u '$unit'"; then
+    if desktop critical error "$unit failed" "Details: journalctl --user -u '$unit'"; then
       echo "$today" >"$stamp"
     fi
   done <<<"$out"
