@@ -265,7 +265,6 @@ in {
     '';
 
     shellAliases = {
-      ls = "eza";
       cat = "bat";
       edit = "nvim /etc/nixos/";
       rebuild = "nh os switch";
@@ -280,6 +279,9 @@ in {
       setopt auto_pushd
       setopt pushd_ignore_dups
       unsetopt beep
+
+      # agent shells have no terminal; there a bare eza prints nothing or hangs
+      [[ -t 1 ]] && alias ls=eza
 
       stty -ixon
 
