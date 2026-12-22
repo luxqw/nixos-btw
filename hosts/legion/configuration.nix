@@ -94,7 +94,7 @@
       configuration.nix. Tunnels also start on their own at boot.
 
       add, edit and rm need a rebuild afterwards:
-        sudo nixos-rebuild switch --flake /etc/nixos
+        nh os switch
       USAGE
       }
 
@@ -138,7 +138,7 @@
           [ $# -eq 2 ] || { echo "usage: tunnel edit <name>" >&2; exit 1; }
           [ -e "$dir/wg/$2.age" ] || { echo "no such tunnel: $2" >&2; exit 1; }
           (cd "$dir" && RULES=./secrets.nix agenix -e "wg/$2.age" -i "$key")
-          echo "next: sudo nixos-rebuild switch --flake /etc/nixos && systemctl restart wg-quick-$2"
+          echo "next: nh os switch, then tunnel restart $2; commit secrets/wg/$2.age (nixos-agent-switch refuses while it is uncommitted)"
           ;;
 
         show)
@@ -151,7 +151,7 @@
           [ $# -eq 2 ] || { echo "usage: tunnel rm <name>" >&2; exit 1; }
           [ -e "$dir/wg/$2.age" ] || { echo "no such tunnel: $2" >&2; exit 1; }
           rm "$dir/wg/$2.age"
-          echo "removed $2; next: sudo nixos-rebuild switch --flake /etc/nixos"
+          echo "removed $2; next: nh os switch, then commit the removal"
           ;;
 
         *)
