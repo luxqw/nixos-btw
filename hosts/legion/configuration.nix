@@ -283,7 +283,13 @@ in {
     powerManagement.finegrained = false;
     open = true;
     nvidiaSettings = true;
-    package = config.boot.kernelPackages.nvidiaPackages.stable;
+    # NVIDIA/open-gpu-kernel-modules#1542: after a failed mapping insert the driver loops forever with its lock held, and
+    # the desktop hangs until a reboot (18 and 21 Dec 2026, Blender). Once a release has the fix, this patch
+    # no longer applies and the build stops: then delete it and go back to plain `stable`.
+    package = let
+      stable = config.boot.kernelPackages.nvidiaPackages.stable;
+    in
+      stable // {open = stable.open.overrideAttrs (old: {patches = (old.patches or []) ++ [./nvidia-open-1542.patch];});};
   };
 
   hardware.nvidia.prime = {
