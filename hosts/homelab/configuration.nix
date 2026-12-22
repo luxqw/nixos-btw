@@ -127,12 +127,7 @@
       findutils
       gnugrep
       gnused
-      (handbrake.override {
-        ffmpeg_8-full = ffmpeg_8-full.override {
-          version = "8.1.2";
-          hash = "sha256-wJ3c8VVo/tK84K7bKYs/UWcln4mSO+tf/w5NLNjKhiI=";
-        };
-      })
+      handbrake
       systemd
       util-linux
       xorriso
@@ -954,6 +949,7 @@ in {
 
   services.paperless = {
     enable = true;
+    tesseractLanguages = null; # all languages: ocrmypdf and paperless then come from the cache; a short list builds both
     port = ports.paperless;
     domain = "docs.${domain}";
     exporter.enable = true;
