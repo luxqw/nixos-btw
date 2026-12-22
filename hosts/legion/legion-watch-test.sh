@@ -210,6 +210,8 @@ FAKE_FAILED=a.service up
 check "the next day it notifies again" "$(notes)" 3
 FAKE_FAILED=legion-watch.service up
 check "its own failure is not reported" "$(notes)" 3
+FAKE_FAILED="run-p1-i2.service t3code-claude-0a.scope" up
+check "throwaway units are not reported" "$(notes)" 3
 check "units go to the desktop only" "$(sent)" 0
 reset
 FAKE_NOTIFY=fail FAKE_FAILED=a.service up

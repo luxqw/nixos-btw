@@ -231,8 +231,9 @@ check_units() {
   mkdir -p "$state_dir/units"
   find "$state_dir/units" -type f -mtime +2 -delete
   # -r: autostart unit names contain backslashes. legion-watch reports its own trouble in its journal.
+  # run-* and *.scope are throwaway units of agents (systemd-run, a T3 session): whoever started them sees the result.
   while read -r unit _; do
-    [[ -n "$unit" && "$unit" != legion-watch.service ]] || continue
+    [[ -n "$unit" && "$unit" != legion-watch.service && "$unit" != run-* && "$unit" != *.scope ]] || continue
     say "units: $unit failed"
     stamp="$state_dir/units/$unit"
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
