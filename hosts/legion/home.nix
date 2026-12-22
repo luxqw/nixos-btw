@@ -8,6 +8,7 @@
   t3 = import ../common/t3code.nix {inherit pkgs inputs;};
   inherit (t3) t3Pkgs;
   t3Release = t3.release;
+  zen = inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default;
   # Discord 1.0.171 dropped the old moduleUpdater that nixpkgs still relies on
   # (modules symlinked into ~/.config/discord/<ver>/modules), so it crashes
   # with "Cannot find module 'discord_desktop_core'". Point it at the store
@@ -180,6 +181,38 @@
       exec python3 ${./life-break.py} "$@"
     '';
   };
+
+  # The launcher (Mod+D): readable names, and no entries that only repeat another one. An override wins over the
+  # program's own file: hiPrio inside the profile, the profile before /run/current-system.
+  launcherEntries = let
+    hidden = [
+      "footclient"
+      "foot-server"
+      "thunar-settings"
+      "thunar-bulk-rename"
+      "qt5ct"
+      "qt6ct"
+      "khal"
+      "nixos-manual"
+      "org.kde.kdeconnect.nonplasma"
+      "org.kde.kdeconnect.sms"
+    ];
+    rename = package: file: name: ''
+      sed '0,/^Name=/s/^Name=.*/Name=${name}/' ${package}/share/applications/${file}.desktop > "$out/share/applications/${file}.desktop"
+      grep -qx 'Name=${name}' "$out/share/applications/${file}.desktop"
+    '';
+  in
+    lib.hiPrio (pkgs.runCommandLocal "launcher-entries" {} (''
+        mkdir -p "$out/share/applications"
+        for id in ${toString hidden}; do
+          printf '[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\n' "$id" > "$out/share/applications/$id.desktop"
+        done
+      ''
+      + rename zen "zen-beta" "Zen Browser"
+      + rename pkgs.dbeaver-bin "dbeaver" "DBeaver"
+      + rename pkgs.thunar "thunar" "Thunar"
+      + rename pkgs.btop "btop" "btop"
+      + rename pkgs.mpv "mpv" "mpv"));
 
   # DMS writes the colours (dank-colors.css, matugen.conf) next to these.
   gtkCss = dir: ''
@@ -651,7 +684,8 @@ in {
     };
     gtk4.theme = null;
     iconTheme = {
-      package = pkgs.papirus-icon-theme;
+      # Folders in the shell's accent colour.
+      package = pkgs.papirus-icon-theme.override {color = "violet";};
       name = "Papirus-Dark";
     };
     # DMS's colours (it writes dank-colors.css). With this import in a symlinked
@@ -876,100 +910,6 @@ in {
     noDisplay = true;
   };
 
-  # Local chat model: llama.cpp (Vulkan build; the CUDA one is not in the binary cache) serving its web UI on
-  # 127.0.0.1:8091. Not started at login, since the model holds ~5 GB of VRAM: the "Local LLM" launcher entry starts it
-  # and opens the UI, "Stop Local LLM" frees the GPU, and llm-chat-idle stops it after 20 minutes without a request.
-  # The GGUF is downloaded by hand into ~/.local/share/llm/models. Sampling is the model card's non-thinking preset.
-  systemd.user.services.llm-chat = {
-    Unit.Description = "Local LLM chat (llama.cpp web UI)";
-    Service = {
-      ExecStart = lib.escapeShellArgs [
-        (lib.getExe' pkgs.llama-cpp-vulkan "llama-server")
-        "--model"
-        "%h/.local/share/llm/models/Qwen3.5-9B-Defiant-Fable-IQ4_XS.gguf"
-        "--alias"
-        "fable-9b"
-        "--host"
-        "127.0.0.1"
-        "--port"
-        "8091"
-        "--metrics"
-        "--ctx-size"
-        "16384"
-        "--parallel"
-        "1"
-        # --fit misjudges free VRAM under PRIME sync (it left every layer on the CPU, 4.5 tok/s). 24 of 32 layers ran
-        # out of VRAM mid-reply once a browser was open; 20 measured 13 tok/s with ~1.1 GB to spare.
-        "--fit"
-        "off"
-        "--n-gpu-layers"
-        "20"
-        "--reasoning"
-        "off"
-        "--temp"
-        "0.7"
-        "--top-p"
-        "0.8"
-        "--top-k"
-        "20"
-        "--min-p"
-        "0"
-        "--presence-penalty"
-        "1.5"
-      ];
-      Restart = "on-failure";
-      RestartSec = 5;
-    };
-  };
-
-  systemd.user.services.llm-chat-idle = {
-    Unit = {
-      Description = "Stop llm-chat after 20 idle minutes";
-      BindsTo = ["llm-chat.service"];
-      After = ["llm-chat.service"];
-    };
-    Service = {
-      Environment = ["PATH=${lib.makeBinPath [pkgs.curl pkgs.gnugrep pkgs.systemd pkgs.coreutils]}"];
-      ExecStart = pkgs.writeShellScript "llm-chat-idle" ''
-        last="" idle=0
-        while sleep 60; do
-          m=$(curl -sf http://127.0.0.1:8091/metrics) || continue
-          cur=$(grep -E '^llamacpp:(prompt_tokens_total|tokens_predicted_total|requests_processing) ' <<<"$m")
-          if [ "$cur" = "$last" ] && ! grep -q '^llamacpp:requests_processing [1-9]' <<<"$m"; then
-            idle=$((idle + 1))
-          else
-            idle=0 last=$cur
-          fi
-          [ "$idle" -ge 20 ] && exec systemctl --user stop llm-chat.service
-        done
-      '';
-    };
-    Install.WantedBy = ["llm-chat.service"];
-  };
-
-  xdg.desktopEntries.llm-chat = {
-    name = "Local LLM";
-    comment = "Fable 9B via llama.cpp";
-    exec = "${pkgs.writeShellScript "llm-chat-open" ''
-      systemctl --user start llm-chat.service
-      for _ in $(seq 120); do
-        ${lib.getExe pkgs.curl} -sf http://127.0.0.1:8091/health >/dev/null && break
-        sleep 1
-      done
-      exec xdg-open http://127.0.0.1:8091
-    ''}";
-    icon = "utilities-terminal";
-    categories = ["Utility"];
-  };
-
-  xdg.desktopEntries.llm-chat-stop = {
-    name = "Stop Local LLM";
-    comment = "Unload the model and free the GPU";
-    exec = "systemctl --user stop llm-chat.service";
-    icon = "process-stop";
-    categories = ["Utility"];
-  };
-
   xdg.configFile."nvim" = {
     source = config.lib.file.mkOutOfStoreSymlink "/etc/nixos/dotfiles/nvim";
     force = true;
@@ -1004,7 +944,8 @@ in {
 
       apps = [
         chromium
-        inputs.zen-browser.packages.${system}.default
+        zen
+        launcherEntries
         telegram-desktop
         discordFixed
         (callPackage ./discord-phoenix {})
