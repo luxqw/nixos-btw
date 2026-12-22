@@ -21,8 +21,8 @@
 #    evaluates nothing). The .drv is what a lux process evaluated from the rev, not a function of
 #    the rev that root checked: the evaluation runs in a fresh per-run HOME and cache with a
 #    root-owned empty user nix.conf, so nothing lux left behind earlier (plugin-files, eval or
-#    fetcher caches) is read, but lux can still write while the run lasts. The notice and last.json
-#    say so ("evaluated as lux from <rev>"); what the touch approves is the closure diff;
+#    fetcher caches) is read, but lux can still write while the run lasts. The journal line and
+#    last.json say so ("evaluated as lux"); what the touch approves is the closure diff;
 #  - the closure diff summary is computed by root from the realised result against
 #    /run/current-system, shown in the touch notice and written to last.json, and exactly that
 #    store path is the one switched;
@@ -448,17 +448,23 @@
         fi
         # The touch cannot be bound to this request (any touch given while the unit waits completes
         # it), so the notice says what is being approved and when to touch at all.
-        msg="Коснись YubiKey до $touch_until (в течение $touch_timeout с), только если ты сам это запустил или ждёшь переключения. Переключить legion на ''${rev:0:12}: собрано из ''${rev:0:12} (вычислено от $owner), результат ''${new_sys:11:12}. $summary"
-        title="legion: нужно касание ключа"
+        # The popup shows two lines; the rest unfolds. The journal line above has all of it.
+        msg="Версия ''${rev:0:8}, жду до $touch_until. Не ждёшь обновления — не касайся"$'\n'"''${rev:0:12} → ''${new_sys:11:12}. $summary"
+        title="Коснись YubiKey"
+        notice=(-u critical -a "Обновление ноутбука" -i material:security_key --transient)
+        # The notice lives in its own unit of the owner and is closed when the unit stops: `--wait` makes notify-send
+        # close it on SIGINT. RuntimeMaxSec is for a run that is cut off before it can stop the unit.
+        notice_unit=nixos-agent-switch-touch-$$
         # Neither owner-run command inherits the unit's lock descriptor (9), so a notice process that outlives
         # this script cannot hold the lock.
         notice_ms=$(((touch_deadline - SECONDS) * 1000))
         [ "$notice_ms" -ge 1000 ] || notice_ms=1000
-        timeout 10 systemd-run --machine="$owner@.host" --user --collect --quiet \
-            "$notify_send" -u critical -t "$notice_ms" -a nixos-agent-switch "$title" "$msg" 9>&- \
+        timeout 10 systemd-run --machine="$owner@.host" --user --collect --quiet --unit="$notice_unit" \
+            --property=KillSignal=SIGINT --property=RuntimeMaxSec="$((touch_timeout + 10))" \
+            "$notify_send" --wait "''${notice[@]}" -t "$notice_ms" "$title" "$msg" 9>&- \
           || timeout 10 setpriv --reuid "$owner_uid" --regid "$owner_gid" --init-groups \
             env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$owner_uid/bus" \
-            "$notify_send" -u critical -t "$notice_ms" -a nixos-agent-switch "$title" "$msg" 9>&- \
+            "$notify_send" "''${notice[@]}" -t "$notice_ms" "$title" "$msg" 9>&- \
           || log "no desktop notification (the touch prompt is only in the journal)"
 
         # pam_u2f gives up on its own after ~30 s of waiting (and at once when no key is plugged in), so one
@@ -487,7 +493,9 @@
             sleep 1
           fi
         done
-        if [ "$touch_ok" = 1 ] && [ "$SECONDS" -ge "$touch_deadline" ]; then
+        touch_end=$SECONDS
+        timeout 5 systemctl --machine="$owner@.host" --user --quiet stop "$notice_unit.service" 9>&- 2>/dev/null || true
+        if [ "$touch_ok" = 1 ] && [ "$touch_end" -ge "$touch_deadline" ]; then
           log "a touch arrived after the deadline ($touch_until); not accepted"
           touch_ok=0
         fi

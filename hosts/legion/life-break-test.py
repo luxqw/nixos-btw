@@ -262,7 +262,16 @@ class ServiceTest(unittest.TestCase):
 
     def test_nudge_is_sent_and_activity_is_not_printed(self):
         done, sent, _ = self.run_service([3.5, "exit"])
-        self.assertEqual(sent, ["--app-name=life-break", "--transient", "Перерыв: встань на 1-2 минуты"])
+        self.assertEqual(
+            sent,
+            [
+                "--app-name=Перерыв",
+                "--icon=material:directions_walk",
+                "--transient",
+                "Встань и пройдись",
+                "Ты за компьютером уже 55 минут",
+            ],
+        )
         self.assertEqual(
             self.swayidle_args,
             ["-C", "/dev/null", "-w"]
@@ -282,11 +291,11 @@ class ServiceTest(unittest.TestCase):
         _, sent, _ = self.run_service(["away", 3.5, "back", 0.5, "exit"])
         self.assertEqual(sent, [])
         _, sent, _ = self.run_service(["away", 3, "back", 3.5, "exit"])
-        self.assertEqual(len(sent), 3)  # one call
+        self.assertEqual(len(sent), 5)  # one call
 
     def test_failed_notify_is_tried_twice(self):
         done, sent, _ = self.run_service([5, "exit"], notify_status=1)
-        self.assertEqual(len(sent), 6)  # two calls
+        self.assertEqual(len(sent), 10)  # two calls
         self.assertEqual(done.stderr.count("notify-send failed"), 2)
 
     def test_away_must_be_below_idle(self):

@@ -576,7 +576,7 @@ in {
     serviceConfig = {
       Type = "oneshot";
       User = "lux";
-      ExecStart = "${pkgs.libnotify}/bin/notify-send -u critical -a backup \"%i failed\" \"journalctl -u %i\"";
+      ExecStart = "${pkgs.libnotify}/bin/notify-send -u critical -a \"Резервная копия\" -i material:error \"Сбой резервного копирования\" \"Подробности: journalctl -u %i\"";
     };
   };
 
@@ -585,7 +585,7 @@ in {
     group = "users";
     mode = "0755";
   };
-  # restic exits 3 on a missing path; DMS creates this only on its first run.
+  # DMS creates this only on its first run; restic skips a missing path without an error.
   systemd.tmpfiles.settings."10-dms-state"."/home/lux/.local/state/dms".d = {
     user = "lux";
     group = "users";

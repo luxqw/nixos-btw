@@ -44,12 +44,12 @@ if ! { mkdir -p "$state_dir" && echo ok >"$state_dir/.write-test"; } 2>/dev/null
   state_dir="$fallback"
 fi
 
-desktop() { # urgency title body
+desktop() { # urgency icon title body (icon: a Material Symbols name, drawn by DMS in its own style)
   if [[ "$dry" == 1 ]]; then
-    echo "DRY notify-send -u $1: $2 | $3"
+    echo "DRY notify-send -u $1: $3 | $4"
     return 0
   fi
-  timeout 15 "$notify" -u "$1" -a legion-watch "$2" "$3"
+  timeout 15 "$notify" -u "$1" -a "Состояние системы" -i "material:$2" "$3" "$4"
 }
 
 env_value() { # NAME: the value from the secret's KEY=value lines, never printed to the journal
@@ -157,7 +157,7 @@ check_homelab() {
     return 1
   fi
   if homelab_up; then
-    if [[ -e "$alert_desktop" ]] && desktop normal "homelab снова отвечает" "Виден с legion."; then
+    if [[ -e "$alert_desktop" ]] && desktop normal check_circle "homelab снова отвечает" "Виден с legion."; then
       rm -f "$alert_desktop"
     fi
     if [[ -e "$alert_telegram" ]] && telegram ok "homelab отвечает" "homelab — снова виден с legion" ""; then
@@ -183,7 +183,7 @@ check_homelab() {
   # The tunnel interface exists even when a foreign network drops WireGuard or the home uplink is down.
   if [[ "$from" == *туннель* ]]; then next="Проверь homelab и домашний интернет; чужая сеть могла закрыть WireGuard."; fi
   if [[ ! -e "$alert_desktop" ]] &&
-    desktop critical "homelab не отвечает" "Homelab $fact. $next"; then
+    desktop critical dns "homelab не отвечает" "Homelab $fact. $next"; then
     touch "$alert_desktop"
   fi
   if [[ ! -e "$alert_telegram" ]] &&
@@ -212,7 +212,7 @@ check_disk() {
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
     free=$(LC_ALL=C awk -v a="$avail" 'BEGIN { printf "%.1f", a / 1073741824 }')
     say "disk: $mount has $free GB free (< $min GB)"
-    if desktop critical "Мало места на $mount" "Свободно ${free/./,} ГБ, порог $min ГБ."; then
+    if desktop critical hard_drive "Мало места на $mount" "Свободно ${free/./,} ГБ, порог $min ГБ."; then
       echo "$today" >"$stamp"
     fi
   done
@@ -237,7 +237,7 @@ check_units() {
     say "units: $unit failed"
     stamp="$state_dir/units/$unit"
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
-    if desktop critical "Сбой юнита $unit" "Подробности: journalctl --user -u '$unit'"; then
+    if desktop critical error "Сбой юнита $unit" "Подробности: journalctl --user -u '$unit'"; then
       echo "$today" >"$stamp"
     fi
   done <<<"$out"

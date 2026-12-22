@@ -53,7 +53,7 @@ echo "statusbot $TELEGRAM_TOKEN $TELEGRAM_CHAT_ID $*" >>"$TG_LOG"
 EOF
 stub notify <<'EOF'
 [[ "${FAKE_NOTIFY:-ok}" == fail ]] && exit 1
-while [[ "$1" == -* ]]; do shift 2; done # -u <urgency>, -a legion-watch
+while [[ "$1" == -* ]]; do shift 2; done # -u <urgency>, -a <app>, -i <icon>
 echo "$1 | $2" >>"$NOTIFY_LOG"
 EOF
 stub df <<'EOF'
