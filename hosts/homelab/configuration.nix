@@ -1056,7 +1056,6 @@ in {
 
   networking.nat = {
     enable = true;
-    internalInterfaces = ["ve-pumpkin"];
     externalInterface = lan;
     forwardPorts = [
       {
