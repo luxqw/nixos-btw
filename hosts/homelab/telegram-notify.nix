@@ -2,6 +2,7 @@
 #  - every system service: a top-level drop-in gives all of them OnFailure=notify-telegram@<unit>, so no unit has to ask,
 #    and takes exit code 143 as a clean stop: some programs answer SIGTERM with it, and every restart would be a failure;
 #  - Gatus: the `custom` provider with the same wording (alerts are built by gatus-alert.nix);
+#  - no-clean-shutdown, at boot: the previous run ended in a power cut or a hang;
 #  - `statusbot check`, daily: what no failure event reports (disks, SMART, stale backups, hand-placed units).
 # Not covered by the drop-in: user units, and units that keep out below.
 {
@@ -103,6 +104,39 @@ in {
         RuntimeDirectory = "notify-telegram";
         RuntimeDirectoryPreserve = true;
         TimeoutStartSec = "5min";
+      };
+    };
+
+    # A host cannot report its own death, but its next boot can: a clean stop ends the previous journal with journald's own last
+    # line, a power cut or a hang does not. Told once per boot, by Telegram, with the time it was away.
+    systemd.services.no-clean-shutdown = {
+      description = "Tell once per boot that the previous run ended without a shutdown";
+      wantedBy = ["multi-user.target"];
+      after = ["systemd-journal-flush.service"];
+      restartIfChanged = false;
+      environment.TELEGRAM_API_BASE = cfg.apiBase;
+      # Not ordered after the network: after a power cut the router may come back later than this host, so it retries by itself.
+      script = ''
+        read -r up _ </proc/uptime
+        up=''${up%.*}
+        [ "$up" -lt 1800 ] || exit 0 # started by a switch, not by a boot
+        last=$(journalctl -b -1 -n 1 -o cat --no-pager 2>/dev/null) || exit 0 # no earlier boot in the journal
+        case $last in "" | "Journal stopped") exit 0 ;; esac
+        gone=$(journalctl -b -1 -n 1 -o short-unix --no-pager | cut -d. -f1)
+        back=$(($(date +%s) - up))
+        echo "the previous run ended without a shutdown"
+        for _ in $(seq 40); do
+          ${lib.getExe statusbot} send --level warn --what "homelab выключился без завершения работы" \
+            --where "homelab — пропал $(date -d "@$gone" '+%d.%m %H:%M'), включился $(date -d "@$back" '+%d.%m %H:%M'), это $(((back - gone) / 60)) мин" \
+            --next "проверь, был ли дома свет" && exit 0
+          sleep 30
+        done
+        exit 1
+      '';
+      serviceConfig = {
+        Type = "exec"; # the boot does not wait for it
+        RemainAfterExit = true; # a switch does not start it again
+        EnvironmentFile = config.age.secrets.telegram.path;
       };
     };
 
