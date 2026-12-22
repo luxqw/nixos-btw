@@ -503,22 +503,43 @@ in {
     passwordFile = config.age.secrets.restic.path;
     initialize = true;
     inhibitsSleep = true;
-    paths = map (p: "/home/lux/${p}") [
-      "Documents"
-      "Pictures"
-      "Notes"
-      ".ssh"
-      ".config/dms"
-      ".local/state/dms"
-      ".agents"
-      ".t3/scratch"
-      # The retired dispatcher's data, an archive now. Nothing recreates these two directories: when they move, drop
-      # the lines in the same commit (restic fails on a missing path).
-      ".local/share/dispatcher/snapshots"
-      ".local/state/dispatcher"
-      # Dumps of the docker volumes, made before docker went; same rule as above.
-      ".local/share/docker-volume-dumps-2026-12-22"
-    ];
+    paths =
+      map (p: "/home/lux/${p}") [
+        "Documents"
+        "Pictures"
+        "Notes"
+        ".ssh"
+        ".config/dms"
+        ".local/state/dms"
+        ".agents"
+        ".t3/scratch"
+        # The retired dispatcher's data, an archive now. Nothing recreates these two directories: when they move, drop
+        # the lines in the same commit (a missing path is skipped with one log line, not an error).
+        ".local/share/dispatcher/snapshots"
+        ".local/state/dispatcher"
+        # Dumps of the docker volumes, made before docker went; same rule as above.
+        ".local/share/docker-volume-dumps-2026-12-22"
+        # Kept nowhere else. Left out on purpose: transcripts (owner decision DP-7), ~/attic (removed things stay on this
+        # disk) and the browser site data (2.5 GB).
+        ".claude.json"
+        ".claude/settings.json"
+        ".claude/hooks"
+        ".claude/agents"
+        ".claude/projects/*/memory"
+        ".t3/userdata/attachments"
+        ".t3/userdata/*settings.json"
+        ".t3/userdata/keybindings.json"
+        ".local/share/atuin"
+        ".config/zen/*/bookmarkbackups"
+        ".config/zen/*/places.sqlite*"
+        ".config/zen/*/logins.db*"
+        ".config/zen/*/key4.db*"
+        ".config/zen/*/zen-sessions.jsonlz4"
+        ".barony/save*"
+        ".config/unity3d*"
+        ".local/share/ElyPrismLauncher/instances/*/minecraft/saves"
+      ]
+      ++ ["/etc/nixos"];
     # Path-anchored: a bare "*.lock" would also drop every Cargo.lock/flake.lock under Documents.
     exclude =
       buildDirs
