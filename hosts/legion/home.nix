@@ -173,16 +173,6 @@
     '';
   };
 
-  # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
-  # idle and resume commands through `sh`, hence bash.
-  life-break = pkgs.writeShellApplication {
-    name = "life-break";
-    runtimeInputs = with pkgs; [python3 swayidle libnotify bash];
-    text = ''
-      exec python3 ${./life-break.py} "$@"
-    '';
-  };
-
   # The launcher (Mod+D): readable names, and no entries that only repeat another one. An override wins over the
   # program's own file: hiPrio inside the profile, the profile before /run/current-system.
   launcherEntries = let
@@ -541,28 +531,6 @@ in {
     options = {
       selection-clipboard = "clipboard";
     };
-  };
-
-  # One notification after 55 minutes of continuous activity (ext-idle-notify, which niri serves): 1 idle minute stops
-  # the count, 5 start it over. `life-break pause` silences it until 04:00, at least 4 hours. Nothing about activity is
-  # logged. Rollback: systemctl --user stop life-break (until the next login), or revert and switch.
-  systemd.user.services.life-break = {
-    Unit = {
-      Description = "Desk-break nudge";
-      PartOf = ["graphical-session.target"];
-      After = ["graphical-session.target"];
-      # A swayidle that keeps failing ends as `failed` instead of restarting forever.
-      StartLimitIntervalSec = 300;
-      StartLimitBurst = 5;
-    };
-    Service = {
-      ExecStart = "${lib.getExe life-break} run";
-      Restart = "on-failure";
-      RestartSec = 5;
-      # SIGTERM to the script only; it stops its swayidle itself, so a stop is not reported as a failure.
-      KillMode = "mixed";
-    };
-    Install.WantedBy = ["graphical-session.target"];
   };
 
   programs.yazi = {
@@ -1024,7 +992,6 @@ in {
         restic
         yubikey-manager
         keyhints
-        life-break
         wtype
         inputs.clin.packages.${system}.default
       ];
