@@ -3,6 +3,7 @@
   lib,
   pkgs,
   inputs,
+  osConfig,
   ...
 }: let
   t3 = import ../common/t3code.nix {inherit pkgs inputs;};
@@ -394,14 +395,23 @@ in {
   programs.t3code = {
     enable = true;
     # The AppImage runs in bwrap with only a fixed list of /etc mounted, so
-    # projects under /etc/nixos need their own bind.
+    # projects under /etc/nixos need their own bind. ssh gets its host
+    # names from a copy: in there root is "nobody", so ssh refuses the Include
+    # of the real /etc/ssh/ssh_config and would stop working altogether.
     package = t3Pkgs.t3code-nightly.override {
       release = t3Release;
       appimageTools =
         pkgs.appimageTools
         // {
           wrapType2 = args:
-            pkgs.appimageTools.wrapType2 (args // {extraBwrapArgs = ["--bind /etc/nixos /etc/nixos"];});
+            pkgs.appimageTools.wrapType2 (args
+              // {
+                extraBwrapArgs = [
+                  "--bind /etc/nixos /etc/nixos"
+                  "--ro-bind ${pkgs.writeText "t3code-ssh-config" osConfig.programs.ssh.extraConfig} /etc/ssh/ssh_config"
+                  "--ro-bind ${osConfig.environment.etc."ssh/ssh_known_hosts".source} /etc/ssh/ssh_known_hosts"
+                ];
+              });
         };
     };
   };
@@ -898,6 +908,8 @@ in {
         "x-scheme-handler/tonsite" = "org.telegram.desktop.desktop";
         "x-scheme-handler/discord" = "discord.desktop";
         "x-scheme-handler/claude-cli" = "claude-code-url-handler.desktop";
+        # T3 writes its own com.t3tools.T3Code.desktop with the unwrapped binary, which cannot start here.
+        "x-scheme-handler/t3code" = "t3code.desktop";
         "application/vnd.microsoft.portable-executable" = "steam.desktop";
       };
   };
