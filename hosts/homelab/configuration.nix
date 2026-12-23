@@ -1335,6 +1335,7 @@ in {
     scrutiny = loopback ports.scrutiny;
     maxAgeHours = 36;
     notifyStampDir = "/run/notify-telegram";
+    unitNames = config.services.telegram-notify.names;
     userHomes = lib.mapAttrsToList (_: u: u.home) (lib.filterAttrs (_: u: u.isNormalUser || u.name == "root") config.users.users);
   };
 

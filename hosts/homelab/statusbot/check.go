@@ -37,6 +37,7 @@ const (
 )
 
 // problem is one thing that is wrong. Kind and Name identify it from run to run; Detail (a percentage, an age) may change.
+// Detail of a unit is its name for the owner.
 type problem struct {
 	Kind         problemKind
 	Name, Detail string
@@ -56,7 +57,7 @@ func (b *Bot) homelabProblems() []problem {
 		out = append(out, problem{Kind: kindUnitList})
 	}
 	for _, u := range units {
-		out = append(out, problem{Kind: kindUnit, Name: u})
+		out = append(out, problem{kindUnit, u.Name, b.unitName(u)})
 	}
 	if down, err := b.gatusDown(); err != nil {
 		out = append(out, problem{Kind: kindGatusDown})
@@ -155,13 +156,22 @@ func (b *Bot) checkProblems() []problem {
 	return append(ps, handUnits(b.cfg.UserHomes)...)
 }
 
+// forward is the next step for failed units: the agent reads the journal, the owner does not.
+func forward(units ...problem) string {
+	names := make([]string, len(units))
+	for i, u := range units {
+		names[i] = "`" + strings.TrimSuffix(u.Name, ".service") + "`"
+	}
+	return "перешли это агенту (" + strings.Join(names, ", ") + ")"
+}
+
 // wording is the problem for the owner: what (without a number), the fact, the next step, and the label its recovery gets.
 func (p problem) wording() (what, fact, next, label string) {
 	switch p.Kind {
 	case kindUnitList:
 		return "не читается список юнитов", "systemctl не отвечает", "`systemctl --failed`", "список юнитов"
 	case kindUnit:
-		return "упал юнит " + p.Name, "до сих пор не работает", "`journalctl -u " + p.Name + " -n 50`", "юнит " + p.Name
+		return p.Detail, "до сих пор не работает", forward(p), p.Detail
 	case kindGatusDown:
 		return "не отвечает Gatus", "проверки сайтов не идут", "`systemctl status gatus`", "Gatus"
 	case kindDisk:
@@ -189,20 +199,31 @@ func (k problemKind) level() string {
 	return "warn"
 }
 
+// loud: a failing or full disk may not wait for the morning (message.Loud).
+func (k problemKind) loud() bool { return k == kindDisk || k == kindSmart }
+
 // problemMessage is one message for all new problems: a single one gets the full shape, several get a line each.
 func problemMessage(ps []problem) message {
 	what, fact, next, _ := ps[0].wording()
-	m := message{Level: ps[0].Kind.level(), What: what, Where: []string{"homelab — " + fact}, Next: next}
+	m := message{Level: ps[0].Kind.level(), What: what, Where: []string{"homelab — " + fact}, Next: next, Loud: ps[0].Kind.loud()}
 	if len(ps) == 1 {
 		return m
 	}
 	m = message{Level: "warn", What: fmt.Sprintf("проблем на homelab: %d", len(ps)), Next: "начни с первой: " + next}
+	var units []problem
 	for _, p := range ps {
 		what, fact, _, _ := p.wording()
 		m.Where = append(m.Where, what+" — "+fact)
 		if p.Kind.level() == "crit" {
 			m.Level = "crit"
 		}
+		m.Loud = m.Loud || p.Kind.loud()
+		if p.Kind == kindUnit {
+			units = append(units, p)
+		}
+	}
+	if len(units) > 0 { // the lines above name them for the owner only
+		m.Next = forward(units...)
 	}
 	return m
 }

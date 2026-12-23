@@ -135,3 +135,37 @@ func TestDeliverRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestNightIsQuiet(t *testing.T) {
+	winter := func(h, m int) time.Time { return time.Date(2026, 12, 23, h, m, 0, 0, ownerZone) }
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		at     time.Time
+		silent bool
+	}{
+		{"crit by day", []string{"--level=crit"}, winter(22, 59), false},
+		{"crit from 23:00", []string{"--level=crit"}, winter(23, 0), true},
+		{"warn before 09:00", []string{"--level=warn"}, winter(8, 59), true},
+		{"warn from 09:00", []string{"--level=warn"}, winter(9, 0), false},
+		{"a loud crit at night", []string{"--level=crit", "--loud"}, winter(3, 0), false},
+		{"a loud ok is still silent", []string{"--level=ok", "--loud"}, winter(12, 0), true},
+		{"Belgrade time, not UTC: winter", []string{"--level=crit"}, time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC), true},
+		{"Belgrade time, not UTC: summer", []string{"--level=crit"}, time.Date(2026, 7, 1, 7, 0, 0, 0, time.UTC), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, tg, _ := newScriptedBot(t)
+			b.clock = func() time.Time { return tc.at }
+			m, err := parseSend(append(tc.args, "--what=x"), io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.deliver(m); err != nil {
+				t.Fatal(err)
+			}
+			if got := tg.forms[0].Get("disable_notification"); got != fmt.Sprint(tc.silent) {
+				t.Fatalf("disable_notification=%s", got)
+			}
+		})
+	}
+}

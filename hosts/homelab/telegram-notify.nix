@@ -33,6 +33,11 @@ in {
       default = [];
       description = "Services (without `.service`) whose failure is not reported by the global OnFailure, because something else tells it.";
     };
+    names = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = {};
+      description = "Short Russian name of a service (without `.service`; `x@` for every instance of x) for the owner's messages. Without one the systemd description is used.";
+    };
     apiBase = lib.mkOption {
       type = lib.types.str;
       default = "https://api.telegram.org";
@@ -45,6 +50,74 @@ in {
     # systemd 262 skips the kernel coredump socket when the kernel lacks its flags, and this unit bound to it then "fails" on
     # every start of any other unit. Core dumps still work the old way.
     services.telegram-notify.exclude = ["systemd-coredump-register"];
+
+    # Read as «Сбой · <name>» and «Снова в порядке · <name>», so a noun. Units of nixos-private are named there.
+    services.telegram-notify.names = {
+      "acme-order-renew-rakhmatullin.dev" = "обновление сертификата сайтов";
+      "acme-rakhmatullin.dev" = "сертификат сайтов";
+      adguardhome = "AdGuard, домашний DNS";
+      backup-vaultwarden = "бэкап паролей (Vaultwarden)";
+      beszel-agent = "сбор нагрузки сервера (Beszel)";
+      beszel-hub = "графики нагрузки (Beszel)";
+      btrbk-local = "локальные снимки дисков";
+      caddy = "вход на все сайты homelab (Caddy)";
+      "container@pumpkin" = "сервер Minecraft";
+      firefly-iii-cron = "ежедневная задача Firefly";
+      firefly-iii-setup = "подготовка Firefly";
+      flaresolverr = "обход защиты сайтов для поиска торрентов";
+      forgejo = "Forgejo, домашний git";
+      forgejo-dump = "бэкап Forgejo";
+      gatus = "проверка сайтов (Gatus)";
+      harmonia = "кэш сборок nix";
+      homemusic-build = "сборка HomeMusic";
+      homepage-dashboard = "домашняя страница";
+      immich-machine-learning = "распознавание фото (Immich)";
+      immich-public-proxy = "публичные ссылки на фото";
+      immich-server = "фото (Immich)";
+      influxdb2 = "база здоровья дисков (InfluxDB)";
+      jackett = "поиск торрентов (Jackett)";
+      jackett-indexers = "настройка поиска торрентов (Jackett)";
+      jellyfin = "фильмы (Jellyfin)";
+      karakeep-browser = "браузер закладок (Karakeep)";
+      karakeep-web = "закладки (Karakeep)";
+      karakeep-workers = "обработка закладок (Karakeep)";
+      meilisearch = "поиск по закладкам (Meilisearch)";
+      navidrome = "музыка (Navidrome)";
+      nftables = "файрвол";
+      nh-clean = "очистка старых сборок nix";
+      nix-gc = "очистка хранилища nix";
+      nix-optimise = "сжатие хранилища nix";
+      no-clean-shutdown = "проверка прошлого выключения";
+      opencloud = "облако файлов (OpenCloud)";
+      paperless-consumer = "приём документов (Paperless)";
+      paperless-exporter = "выгрузка документов (Paperless)";
+      paperless-scheduler = "расписание Paperless";
+      paperless-task-queue = "обработка документов (Paperless)";
+      paperless-web = "документы (Paperless)";
+      phpfpm-firefly-iii = "финансы (Firefly)";
+      podman-homemusic-hub = "HomeMusic";
+      podman-youtube-pot = "доступ к YouTube для загрузок";
+      postgresql = "база данных PostgreSQL";
+      qbittorrent = "загрузка торрентов (qBittorrent)";
+      redis-immich = "кэш Immich";
+      redis-paperless = "кэш Paperless";
+      restic-backups-files = "бэкап файлов";
+      restic-backups-local = "локальный бэкап";
+      restic-backups-offsite = "бэкап во внешнее хранилище";
+      restic-backups-photos = "бэкап фото";
+      restore-test = "пробное восстановление из бэкапа";
+      scrutiny = "здоровье дисков (Scrutiny)";
+      scrutiny-collector = "опрос здоровья дисков";
+      smartd = "слежение за дисками (smartd)";
+      sshd = "вход по SSH";
+      statusbot-check = "утренняя проверка homelab";
+      syncthing = "синхронизация файлов (Syncthing)";
+      syncthing-init = "настройка Syncthing";
+      tailscaled = "Tailscale";
+      torrserver = "просмотр торрентов (TorrServer)";
+      vaultwarden = "пароли (Vaultwarden)";
+      webdav = "файлы по WebDAV";
+    };
 
     systemd.services."notify-telegram@" = {
       description = "Tell Telegram that %i failed";
@@ -77,24 +150,38 @@ in {
             exit 0
           fi
         fi
+        name_of() {
+          case $1 in
+            ${lib.concatStringsSep "\n            " (lib.mapAttrsToList (u: n: "${lib.escapeShellArg u}) echo ${lib.escapeShellArg n} ;;") cfg.names)}
+          esac
+        }
+        # The same order as unitName in statusbot/report.go.
+        name=$(name_of "$unit")
+        if [ -z "$name" ] && [ "$unit" != "''${unit%%@*}" ]; then name=$(name_of "''${unit%%@*}@"); fi
+        if [ -z "$name" ]; then name=$(systemctl show -P Description -- "$unit.service" || true); fi
+        case $name in "" | "$unit.service") name=$unit ;; esac
+
         # Set by systemd when one unit triggered this; empty for a start by hand.
         case ''${MONITOR_SERVICE_RESULT:-} in
-          exit-code) why="код выхода ''${MONITOR_EXIT_STATUS:-?}" ;;
-          signal | core-dump) why="убит сигналом ''${MONITOR_EXIT_STATUS:-?}" ;;
-          timeout) why="не уложился во время" ;;
+          exit-code) why="завершение с ошибкой, код ''${MONITOR_EXIT_STATUS:-?}" ;;
+          signal | core-dump) why="процесс убит, сигнал ''${MONITOR_EXIT_STATUS:-?}" ;;
+          timeout) why="слишком долго, остановка по времени" ;;
           oom-kill) why="не хватило памяти" ;;
-          start-limit-hit) why="слишком много перезапусков" ;;
-          success) why="не запустился или упал при остановке, подробности в журнале" ;; # e.g. a failed dependency
-          "") why="подробности в журнале" ;;
+          start-limit-hit) why="не запускается, слишком много попыток" ;;
+          success) why="сбой при запуске или остановке" ;; # e.g. a failed dependency
+          "") why="причина неизвестна" ;;
           *) why=$MONITOR_SERVICE_RESULT ;;
         esac
-        if ! ${lib.getExe statusbot} send --level crit --what "упал юнит $unit" --where "homelab — $why" \
-          --next "\`journalctl -u $unit -n 50\`"; then
-          # The fallback shares nothing with statusbot but the token, which stays out of argv.
+        if ! ${lib.getExe statusbot} send --level crit --what "$name" --where "homelab — $why" \
+          --next "перешли это агенту (\`$unit\`)"; then
+          # The fallback shares nothing with statusbot but the token, which stays out of argv, and the quiet night (send.go).
+          hour=$(date +%-H) silent=false
+          if [ "$hour" -ge 23 ] || [ "$hour" -lt 9 ]; then silent=true; fi
           printf 'url = "%s/bot%s/sendMessage"\n' "$TELEGRAM_API_BASE" "$TELEGRAM_TOKEN" |
             curl -sf --max-time 20 --retry 3 -o /dev/null -K - \
               --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
-              --data-urlencode "text=🔴 Сбой · упал юнит $unit (homelab)"
+              -d "disable_notification=$silent" \
+              --data-urlencode "text=🔴 Сбой · $name"$'\n'"▸ homelab — $why"$'\n'"Дальше: перешли это агенту ($unit)"
         fi
         touch -- "$stamp"
       '';

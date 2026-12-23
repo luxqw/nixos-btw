@@ -23,11 +23,12 @@ type checkEnv struct {
 	endpoints string
 	home      string
 	beat      string
+	now       time.Time
 }
 
 func newCheckEnv(t *testing.T) *checkEnv {
 	b, tg, _ := newScriptedBot(t)
-	e := &checkEnv{Bot: b, tg: tg, home: t.TempDir(), beat: filepath.Join(t.TempDir(), "beat"),
+	e := &checkEnv{Bot: b, tg: tg, now: time.Now(), home: t.TempDir(), beat: filepath.Join(t.TempDir(), "beat"),
 		smart: `{"data":{"summary":{"a":{"device":{"device_name":"sda"}}}}}`, endpoints: `[]`}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body := e.smart
@@ -41,8 +42,15 @@ func newCheckEnv(t *testing.T) *checkEnv {
 	}))
 	t.Cleanup(srv.Close)
 	b.stampDir = t.TempDir()
-	b.listFailed = func() ([]string, error) { return e.units, e.unitsErr }
-	b.cfg = Config{Gatus: srv.URL, Scrutiny: srv.URL, MaxAgeHours: 36, NotifyStampDir: t.TempDir(), UserHomes: []string{e.home, "/nonexistent"},
+	b.clock = func() time.Time { return e.now }
+	b.listFailed = func() ([]failedUnit, error) {
+		var out []failedUnit
+		for _, u := range e.units {
+			out = append(out, failedUnit{u, "Job " + u})
+		}
+		return out, e.unitsErr
+	}
+	b.cfg = Config{Gatus: srv.URL, Scrutiny: srv.URL, MaxAgeHours: 36, NotifyStampDir: t.TempDir(), UnitNames: map[string]string{"a": "бэкап паролей"}, UserHomes: []string{e.home, "/nonexistent"},
 		Repos:   map[string]Repo{"laptop": {Medium: "offsite", Heartbeat: e.beat}},
 		Classes: []Class{{Name: "laptop", Live: "laptop", Repos: []string{"laptop"}, Copies: 2}}}
 	e.backupAge(t, time.Hour)
@@ -84,8 +92,8 @@ func TestCheckTellsEachProblemAndItsRecoveryOnce(t *testing.T) {
 		alert, recovery string
 	}{
 		{"failed unit", func(_ *testing.T, e *checkEnv) { e.units = []string{"a.service"} }, func(_ *testing.T, e *checkEnv) { e.units = nil },
-			"🔴 Сбой · упал юнит a.service\n▸ homelab — до сих пор не работает\nДальше: <code>journalctl -u a.service -n 50</code>",
-			"✅ Снова в порядке · юнит a.service"},
+			"🔴 Сбой · бэкап паролей\n▸ homelab — до сих пор не работает\nДальше: перешли это агенту (<code>a</code>)",
+			"✅ Снова в порядке · бэкап паролей"},
 		{"stale backup", func(t *testing.T, e *checkEnv) { e.backupAge(t, 72*time.Hour) }, func(t *testing.T, e *checkEnv) { e.backupAge(t, time.Hour) },
 			"🟡 Внимание · бэкап не в порядке\n▸ homelab — laptop: laptop: 3 дн\nДальше: <code>systemctl list-timers &#39;restic*&#39;</code>",
 			"✅ Снова в порядке · бэкап: laptop"},
@@ -144,7 +152,7 @@ func TestCheckSkipsUnitsAlreadyTold(t *testing.T) {
 				t.Fatalf("sent %q", got)
 			}
 			e.units = nil // its recovery is told either way
-			expect(t, e.run(t), "✅ Снова в порядке · юнит a.service")
+			expect(t, e.run(t), "✅ Снова в порядке · бэкап паролей")
 		})
 	}
 }
@@ -170,11 +178,11 @@ func TestCheckPutsSeveralProblemsInOneMessage(t *testing.T) {
 	e := newCheckEnv(t)
 	e.units = []string{"a.service", "b.service"}
 	e.backupAge(t, 72*time.Hour)
-	expect(t, e.run(t), "🔴 Сбой · проблем на homelab: 3\n▸ упал юнит a.service — до сих пор не работает\n▸ упал юнит b.service — до сих пор не работает\n"+
-		"▸ бэкап не в порядке — laptop: laptop: 3 дн\nДальше: начни с первой: <code>journalctl -u a.service -n 50</code>")
+	expect(t, e.run(t), "🔴 Сбой · проблем на homelab: 3\n▸ бэкап паролей — до сих пор не работает\n▸ Job b.service — до сих пор не работает\n"+
+		"▸ бэкап не в порядке — laptop: laptop: 3 дн\nДальше: перешли это агенту (<code>a</code>, <code>b</code>)")
 	e.units = []string{"b.service"}
 	e.backupAge(t, time.Hour)
-	expect(t, e.run(t), "✅ Снова в порядке · homelab, исправлено: 2\n▸ бэкап: laptop\n▸ юнит a.service")
+	expect(t, e.run(t), "✅ Снова в порядке · homelab, исправлено: 2\n▸ бэкап: laptop\n▸ бэкап паролей")
 }
 
 func TestCheckDoesNotCallAnUnreadablePartRecovered(t *testing.T) {
@@ -255,5 +263,48 @@ func TestBackupClasses(t *testing.T) {
 		if got := b.backupClasses()[0]; got.ok != tc.ok || strings.Join(got.bad, ";") != tc.bad {
 			t.Errorf("%s: ok=%v bad=%v", tc.name, got.ok, got.bad)
 		}
+	}
+}
+
+func TestUnitNames(t *testing.T) {
+	b := &Bot{cfg: Config{UnitNames: map[string]string{"a": "первый", "job@": "любая задача", "job@x": "задача x"}}}
+	units := parseUnits("a.service loaded failed failed Some text\njob@x.service loaded failed failed Job x\njob@y.service loaded failed failed Job y\n" +
+		"b.service loaded failed failed Two  words\nc.service not-found failed failed c.service\nsrv.mount loaded failed failed /srv\nd.service\n")
+	var got []string
+	for _, u := range units {
+		got = append(got, b.unitName(u))
+	}
+	if want := []string{"первый", "задача x", "любая задача", "Two words", "c", "/srv", "d"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestCheckAtNightOnlyDisksMakeASound(t *testing.T) {
+	const failing = `{"data":{"summary":{"a":{"device":{"device_name":"sda","device_status":1}}}}}`
+	real := diskUsed
+	t.Cleanup(func() { diskUsed = real })
+	diskUsed = func(string) (float64, error) { return 95, nil }
+	for name, tc := range map[string]struct {
+		smash func(*checkEnv)
+		loud  bool
+	}{
+		"unit":              {func(e *checkEnv) { e.units = []string{"a.service"} }, false},
+		"Gatus":             {func(e *checkEnv) { e.endpoints = "" }, false},
+		"Scrutiny is down":  {func(e *checkEnv) { e.smart = "" }, false},
+		"SMART":             {func(e *checkEnv) { e.smart = failing }, true},
+		"full disk":         {func(e *checkEnv) { e.cfg.Disks = []string{"/srv"} }, true},
+		"unit and bad disk": {func(e *checkEnv) { e.units, e.smart = []string{"a.service"}, failing }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCheckEnv(t)
+			e.now = time.Date(2026, 12, 23, 6, 30, 0, 0, ownerZone)
+			tc.smash(e)
+			if got := e.run(t); len(got) != 1 {
+				t.Fatalf("sent %q", got)
+			}
+			if loud := e.tg.forms[0].Get("disable_notification") == "false"; loud != tc.loud {
+				t.Fatalf("loud=%v", loud)
+			}
+		})
 	}
 }
