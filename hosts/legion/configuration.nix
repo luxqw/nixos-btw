@@ -580,6 +580,13 @@ in {
     };
   };
 
+  # /home is small and full; the /nix partition has room. Large folders that can be made again live here, linked from ~.
+  systemd.tmpfiles.settings."10-space"."/nix/space".d = {
+    user = "lux";
+    group = "users";
+    mode = "0700";
+  };
+
   systemd.tmpfiles.settings."10-notes"."/home/lux/Notes".d = {
     user = "lux";
     group = "users";

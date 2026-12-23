@@ -16,6 +16,7 @@ explicit `disc burn`.
 USAGE
 }
 
+# Telegram hears the outcome only; the start goes to the journal.
 notify() {
   if [ -z "${TELEGRAM_TOKEN:-}" ] && [ -r "$TELEGRAM_ENV" ]; then
     set -a
@@ -70,7 +71,7 @@ own() {
 }
 
 rip_audio() {
-  notify "Рип аудио-CD начался"
+  echo "ripping an audio CD"
   abcde -N -x -c "$ABCDE_CONF" -d "$dev"
   find "$MUSIC" -mindepth 1 -user root -exec chown lux:media {} +
   notify "Аудио-CD готов: $MUSIC"
@@ -80,7 +81,7 @@ rip_video() {
   local name work
   name=$(label)
   work=$(workdir dvd)
-  notify "Рип DVD «$name» начался"
+  echo "ripping DVD $name"
   dvdbackup -M -i "$dev" -o "$work" -n "$name"
   eject "$dev"
   HandBrakeCLI -i "$work/$name" --main-feature -f av_mkv \
@@ -98,7 +99,7 @@ rip_data() {
   name=$(label)
   mnt=$(mktemp -d)
   dest="$MEDIA/discs/$name"
-  notify "Копирование диска «$name» началось"
+  echo "copying disc $name"
   mount -o ro "$dev" "$mnt"
   mkdir -p "$dest"
   cp -r --no-preserve=ownership,mode "$mnt"/. "$dest"
@@ -163,7 +164,7 @@ burn() {
   esac
   [ -n "$(ls -A "$src" 2>/dev/null)" ] || die "Нечего записывать: $src пуст"
   [ "$(prop ID_CDROM_MEDIA)" = 1 ] || die "В приводе нет диска"
-  notify "Запись ($mode) из $src началась"
+  echo "burning $mode from $src"
   "burn_$mode" "$src"
   if [ "$src" = "$BURN_ROOT/$mode" ]; then
     archive="$BURN_ROOT/done/$(date +%F-%H%M)-$mode"

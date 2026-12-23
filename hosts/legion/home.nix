@@ -3,6 +3,7 @@
   lib,
   pkgs,
   inputs,
+  osConfig,
   ...
 }: let
   t3 = import ../common/t3code.nix {inherit pkgs inputs;};
@@ -172,16 +173,6 @@
     '';
   };
 
-  # Desk-break nudge (life-break.py holds the logic; life-break-test.py tests it without a build). swayidle runs its
-  # idle and resume commands through `sh`, hence bash.
-  life-break = pkgs.writeShellApplication {
-    name = "life-break";
-    runtimeInputs = with pkgs; [python3 swayidle libnotify bash];
-    text = ''
-      exec python3 ${./life-break.py} "$@"
-    '';
-  };
-
   # The launcher (Mod+D): readable names, and no entries that only repeat another one. An override wins over the
   # program's own file: hiPrio inside the profile, the profile before /run/current-system.
   launcherEntries = let
@@ -209,7 +200,6 @@
         done
       ''
       + rename zen "zen-beta" "Zen Browser"
-      + rename pkgs.dbeaver-bin "dbeaver" "DBeaver"
       + rename pkgs.thunar "thunar" "Thunar"
       + rename pkgs.btop "btop" "btop"
       + rename pkgs.mpv "mpv" "mpv"));
@@ -394,14 +384,23 @@ in {
   programs.t3code = {
     enable = true;
     # The AppImage runs in bwrap with only a fixed list of /etc mounted, so
-    # projects under /etc/nixos need their own bind.
+    # projects under /etc/nixos need their own bind. ssh gets its host
+    # names from a copy: in there root is "nobody", so ssh refuses the Include
+    # of the real /etc/ssh/ssh_config and would stop working altogether.
     package = t3Pkgs.t3code-nightly.override {
       release = t3Release;
       appimageTools =
         pkgs.appimageTools
         // {
           wrapType2 = args:
-            pkgs.appimageTools.wrapType2 (args // {extraBwrapArgs = ["--bind /etc/nixos /etc/nixos"];});
+            pkgs.appimageTools.wrapType2 (args
+              // {
+                extraBwrapArgs = [
+                  "--bind /etc/nixos /etc/nixos"
+                  "--ro-bind ${pkgs.writeText "t3code-ssh-config" osConfig.programs.ssh.extraConfig} /etc/ssh/ssh_config"
+                  "--ro-bind ${osConfig.environment.etc."ssh/ssh_known_hosts".source} /etc/ssh/ssh_known_hosts"
+                ];
+              });
         };
     };
   };
@@ -531,28 +530,6 @@ in {
     options = {
       selection-clipboard = "clipboard";
     };
-  };
-
-  # One notification after 55 minutes of continuous activity (ext-idle-notify, which niri serves): 1 idle minute stops
-  # the count, 5 start it over. `life-break pause` silences it until 04:00, at least 4 hours. Nothing about activity is
-  # logged. Rollback: systemctl --user stop life-break (until the next login), or revert and switch.
-  systemd.user.services.life-break = {
-    Unit = {
-      Description = "Desk-break nudge";
-      PartOf = ["graphical-session.target"];
-      After = ["graphical-session.target"];
-      # A swayidle that keeps failing ends as `failed` instead of restarting forever.
-      StartLimitIntervalSec = 300;
-      StartLimitBurst = 5;
-    };
-    Service = {
-      ExecStart = "${lib.getExe life-break} run";
-      Restart = "on-failure";
-      RestartSec = 5;
-      # SIGTERM to the script only; it stops its swayidle itself, so a stop is not reported as a failure.
-      KillMode = "mixed";
-    };
-    Install.WantedBy = ["graphical-session.target"];
   };
 
   programs.yazi = {
@@ -879,7 +856,6 @@ in {
       ]
       // assoc "torrent-add.desktop" ["application/x-bittorrent" "x-scheme-handler/magnet"]
       // assoc "thunar.desktop" ["inode/directory"]
-      // assoc "dbeaver.desktop" ["application/x-sqlite3" "application/vnd.sqlite3"]
       // assoc browser [
         "text/html"
         "application/xhtml+xml"
@@ -898,6 +874,8 @@ in {
         "x-scheme-handler/tonsite" = "org.telegram.desktop.desktop";
         "x-scheme-handler/discord" = "discord.desktop";
         "x-scheme-handler/claude-cli" = "claude-code-url-handler.desktop";
+        # T3 writes its own com.t3tools.T3Code.desktop with the unwrapped binary, which cannot start here.
+        "x-scheme-handler/t3code" = "t3code.desktop";
         "application/vnd.microsoft.portable-executable" = "steam.desktop";
       };
   };
@@ -959,7 +937,6 @@ in {
         thunar
         file-roller
         zed-editor
-        dbeaver-bin
         (writeTextDir "share/mime/packages/go-mod.xml" ''
           <?xml version="1.0" encoding="UTF-8"?>
           <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
@@ -975,7 +952,6 @@ in {
       ];
 
       games = [
-        protonup-qt
         inputs.elyprismlauncher.packages.${system}.default
       ];
 
@@ -1012,9 +988,7 @@ in {
         restic
         yubikey-manager
         keyhints
-        life-break
         wtype
-        inputs.clin.packages.${system}.default
       ];
 
       network = [

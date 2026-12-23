@@ -5,7 +5,7 @@
 #             shows homelab's host key. A failure counts only on the home LAN (the default gateway is the one seen
 #             there while homelab answered) or with the `home` tunnel up and internet behind it, so travel is silent.
 #             After 3 counted failures: one desktop notification and one Telegram message; recovery: one more of each.
-#   disk      /home or /nix nearly full: one desktop notification per mount per day.
+#   disk      /home or /nix nearly full: one desktop notification per mount per day, critical under 5 GB.
 #   units     failed systemd user units (nothing else reports them): one desktop notification per unit per day.
 # A notification that could not be delivered is not marked sent and is retried on the next run.
 # LEGION_WATCH_DRY_RUN=1 prints what would be notified or sent and keeps its state apart from the real one.
@@ -85,10 +85,11 @@ telegram() { # level(crit|ok) what where next
     echo "DRY telegram $1: $2 | $3 | $4"
     return 0
   fi
-  local token chat head text silent=false
+  local token chat head text silent=false loud=()
+  if [[ "$1" == crit ]]; then loud=(--loud); fi # homelab is down: this one makes a sound at night too
   telegram_secret || return 1
   if TELEGRAM_TOKEN="$token" TELEGRAM_CHAT_ID="$chat" timeout 60 \
-    "$send" send --level "$1" --what "$2" --where "$3" --next "$4" >/dev/null 2>&1; then
+    "$send" send --level "$1" --what "$2" --where "$3" --next "$4" "${loud[@]}" >/dev/null 2>&1; then
     return 0
   fi
   say "telegram: statusbot send failed, trying curl"
@@ -201,7 +202,7 @@ check_homelab() {
 # ── disk ──────────────────────────────────────────────────────────────────
 
 check_disk() {
-  local spec mount min avail stamp today free rc=0
+  local spec mount min avail stamp today free urgency rc=0
   today=$(date +%F)
   for spec in "/home:${DISK_LOW_GB:-15}" "/nix:${DISK_LOW_NIX_GB:-10}"; do
     mount="${spec%:*}"
@@ -217,7 +218,9 @@ check_disk() {
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
     free=$(LC_ALL=C awk -v a="$avail" 'BEGIN { printf "%.1f", a / 1073741824 }')
     say "disk: $mount has $free GB free (< $min GB)"
-    if desktop critical hard_drive "Low disk space on $mount" "$free GB free, the limit is $min GB."; then
+    urgency=normal
+    ((avail >= 5 * 1073741824)) || urgency=critical
+    if desktop "$urgency" hard_drive "$mount is almost full" "$free GB left. Ask an agent what can be deleted."; then
       echo "$today" >"$stamp"
     fi
   done
@@ -227,7 +230,7 @@ check_disk() {
 # ── units ─────────────────────────────────────────────────────────────────
 
 check_units() {
-  local out unit today stamp
+  local out unit name today stamp
   if ! out=$("$systemctl_cmd" --user list-units --state=failed --plain --no-legend --full 2>/dev/null); then
     say "units: cannot list the user units"
     return 1
@@ -237,12 +240,12 @@ check_units() {
   find "$state_dir/units" -type f -mtime +2 -delete
   # -r: autostart unit names contain backslashes. legion-watch reports its own trouble in its journal.
   # run-* and *.scope are throwaway units of agents (systemd-run, a T3 session): whoever started them sees the result.
-  while read -r unit _; do
+  while read -r unit _ _ _ name; do
     [[ -n "$unit" && "$unit" != legion-watch.service && "$unit" != run-* && "$unit" != *.scope ]] || continue
     say "units: $unit failed"
     stamp="$state_dir/units/$unit"
     [[ "$(cat "$stamp" 2>/dev/null || true)" != "$today" ]] || continue
-    if desktop critical error "$unit failed" "Details: journalctl --user -u '$unit'"; then
+    if desktop normal error "${name:-$unit} failed" "Ask an agent to check $unit."; then
       echo "$today" >"$stamp"
     fi
   done <<<"$out"

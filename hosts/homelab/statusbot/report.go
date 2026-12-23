@@ -12,19 +12,43 @@ import (
 	"time"
 )
 
+type failedUnit struct{ Name, Description string }
+
 // failedUnits lists the systemd units in the failed state.
-func failedUnits() ([]string, error) {
-	failed, err := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager")
+func failedUnits() ([]failedUnit, error) {
+	failed, err := run("systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager", "--full")
 	if err != nil {
 		return nil, fmt.Errorf("systemctl: %w", err)
 	}
-	var units []string
-	for _, line := range strings.Split(failed, "\n") {
+	return parseUnits(failed), nil
+}
+
+// parseUnits reads `systemctl list-units --plain --no-legend`: UNIT LOAD ACTIVE SUB DESCRIPTION.
+func parseUnits(list string) []failedUnit {
+	var units []failedUnit
+	for _, line := range strings.Split(list, "\n") {
 		if f := strings.Fields(line); len(f) > 0 {
-			units = append(units, f[0])
+			units = append(units, failedUnit{f[0], strings.Join(f[min(4, len(f)):], " ")})
 		}
 	}
-	return units, nil
+	return units
+}
+
+// unitName is what the owner calls a unit: the configured name, else its description, else the unit itself.
+func (b *Bot) unitName(u failedUnit) string {
+	short := strings.TrimSuffix(u.Name, ".service")
+	if n := b.cfg.UnitNames[short]; n != "" {
+		return n
+	}
+	if template, _, ok := strings.Cut(short, "@"); ok {
+		if n := b.cfg.UnitNames[template+"@"]; n != "" {
+			return n
+		}
+	}
+	if u.Description != "" && u.Description != u.Name {
+		return u.Description
+	}
+	return short
 }
 
 func getJSON(u string, out any) error {

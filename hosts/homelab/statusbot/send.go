@@ -8,7 +8,8 @@ package main
 //	▸ <where — fact>            (one line per --where)
 //	Дальше: <next>              (text in `backticks` becomes <code>)
 //
-// `ok` and `info` are sent without a sound.
+// `ok` and `info` are sent without a sound; `crit` and `warn` too between 23:00 and 09:00 in Belgrade, unless --loud says
+// that it cannot wait for the morning (homelab is down, a disk is failing or full).
 
 import (
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // the night must not depend on the host's zone files
 	"unicode/utf16"
 )
 
@@ -29,6 +31,8 @@ type message struct {
 	What  string
 	Where []string
 	Next  string
+	// Loud keeps the sound of crit and warn at night.
+	Loud bool
 }
 
 var levels = map[string]struct {
@@ -39,6 +43,21 @@ var levels = map[string]struct {
 	"warn": {"🟡 Внимание", false},
 	"ok":   {"✅ Снова в порядке", true},
 	"info": {"ℹ️ К сведению", true},
+}
+
+const nightFrom, nightTo = 23, 9 // hours in ownerZone
+
+var ownerZone = func() *time.Location {
+	l, err := time.LoadLocation("Europe/Belgrade")
+	if err != nil {
+		panic(err) // embedded, so only a typo gets here
+	}
+	return l
+}()
+
+func isNight(t time.Time) bool {
+	h := t.In(ownerZone).Hour()
+	return h >= nightFrom || h < nightTo
 }
 
 // maxMessageChars is Telegram's limit for one message, in UTF-16 units of the text after its tags are parsed.
@@ -59,11 +78,13 @@ func cutUnits(s string, n int) string {
 	if utf16Len(s) <= n {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && utf16Len(string(r))+1 > n {
-		r = r[:len(r)-1]
+	units := 1 // the «…»
+	for i, r := range s {
+		if units += utf16.RuneLen(r); units > n {
+			return s[:i] + "…"
+		}
 	}
-	return string(r) + "…"
+	return s
 }
 
 func oneLine(s string) string {
@@ -115,6 +136,7 @@ func (b *Bot) deliver(m message) error {
 	if err != nil {
 		return err
 	}
+	silent = silent || (!m.Loud && isNight(b.clockNow()))
 	form := url.Values{
 		"chat_id":              {strconv.FormatInt(b.chatID, 10)},
 		"text":                 {text},
@@ -160,6 +182,7 @@ func parseSend(args []string, errOut io.Writer) (message, error) {
 		return nil
 	})
 	fs.StringVar(&m.Next, "next", "", "one next step; `code` in backticks")
+	fs.BoolVar(&m.Loud, "loud", false, "keep the sound of crit and warn at night")
 	if err := fs.Parse(args); err != nil {
 		return m, err
 	}

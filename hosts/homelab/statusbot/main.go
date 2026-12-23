@@ -3,7 +3,7 @@
 //
 //	statusbot check  CONFIG   tell the chat about new homelab problems and their recovery, once each (06:30 timer; nothing
 //	                          when nothing changed; check.go)
-//	statusbot send --level L --what W [--where P]... [--next N]
+//	statusbot send --level L --what W [--where P]... [--next N] [--loud]
 //	                          send one message in the common shape, for scripts and units (send.go; no CONFIG)
 package main
 
@@ -46,6 +46,8 @@ type Config struct {
 	MaxAgeHours  float64         `json:"maxAgeHours"`
 	// NotifyStampDir is where notify-telegram@ leaves one file per unit it has reported (check.go).
 	NotifyStampDir string `json:"notifyStampDir"`
+	// UnitNames says in Russian what a unit does, by its name without .service; `x@` stands for every instance of x.
+	UnitNames map[string]string `json:"unitNames"`
 	// UserHomes are the home directories whose ~/.config/systemd/user must hold no hand-placed files (check.go).
 	UserHomes []string `json:"userHomes"`
 }
@@ -64,7 +66,7 @@ type Bot struct {
 	// pause replaces time.Sleep between send and probe retries (tests set it).
 	pause func(time.Duration)
 	// listFailed replaces the systemctl query for failed units (tests set it).
-	listFailed func() ([]string, error)
+	listFailed func() ([]failedUnit, error)
 }
 
 func (b *Bot) clockNow() time.Time {

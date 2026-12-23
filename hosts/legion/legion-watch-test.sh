@@ -37,6 +37,7 @@ stub curl <<'EOF'
 for a in "$@"; do
   if [[ "$a" == -K ]]; then
     cat >/dev/null
+    [[ " $* " == *" disable_notification=${FAKE_WANT_SILENT:-false} "* ]] || echo "wrong sound" >>"$TG_LOG"
     [[ "${FAKE_TG:-ok}" == fail ]] && exit 22
     printf 'curl %s\n' "${!#}" | tr '\n' ' ' >>"$TG_LOG"
     echo >>"$TG_LOG"
@@ -78,7 +79,7 @@ export LEGION_WATCH_STATE="$tmp/state" LEGION_WATCH_NOTIFY="$tmp/bin/notify" LEG
 fails=0
 home=aa:aa away=bb:bb
 run() { bash -euo pipefail "$here/legion-watch.sh" >"$tmp/out"; }
-up() { FAKE_GW_MAC=$home FAKE_UP=192.168.1.10 run; }
+up() { FAKE_GW_MAC=$home FAKE_UP=192.168.1.10 FAKE_WANT_SILENT=true run; }
 down() { FAKE_GW_MAC=$home run; }
 notes() { wc -l <"$NOTIFY_LOG" | tr -d ' '; }
 sent() { wc -l <"$TG_LOG" | tr -d ' '; }
@@ -156,6 +157,9 @@ FAKE_SEND=ok down
 FAKE_SEND=ok down
 check "statusbot send carries it when it can" \
   "$(cat "$TG_LOG" | cut -d' ' -f1-6)" "statusbot 123:abc_DEF -42 send --level crit"
+check "homelab down is loud at night too" "$(grep -c -- ' --loud$' "$TG_LOG")" 1
+FAKE_SEND=ok up
+check "its recovery is not" "$(sent)/$(tail -n 1 "$TG_LOG" | grep -c -- --loud || true)" 2/0
 
 reset
 up
@@ -182,11 +186,11 @@ reset
 up
 check "enough space: silent" "$(notes)" 0
 FAKE_HOME_GB=14 up
-check "/home under 15 GB notifies" "$(notes)/$(has "$NOTIFY_LOG" "Low disk space on /home | 14.0 GB free")" 1/yes
+check "/home under 15 GB notifies" "$(notes)/$(has "$NOTIFY_LOG" "/home is almost full | 14.0 GB left")" 1/yes
 FAKE_HOME_GB=3 up
 check "once per day per mount" "$(notes)" 1
 FAKE_HOME_GB=3 FAKE_NIX_GB=9 up
-check "the other mount has its own notice" "$(notes)/$(has "$NOTIFY_LOG" "Low disk space on /nix")" 2/yes
+check "the other mount has its own notice" "$(notes)/$(has "$NOTIFY_LOG" "/nix is almost full")" 2/yes
 echo 2000-01-01 >"$tmp/state/disk-low-home"
 FAKE_HOME_GB=3 up
 check "the next day it notifies again" "$(notes)" 3
@@ -201,8 +205,8 @@ reset
 up
 check "nothing failed: silent" "$(notes)/$(has "$tmp/out" "units:")" 0/no
 FAKE_FAILED='a.service app-x\x2dy.service' up
-check "one notice per failed unit" "$(notes)/$(has "$NOTIFY_LOG" "a.service failed")" 2/yes
-check "a backslash in the name survives" "$(has "$NOTIFY_LOG" 'app-x\x2dy.service failed |')" yes
+check "one notice per failed unit" "$(notes)/$(has "$NOTIFY_LOG" "Some description failed | Ask an agent to check a.service.")" 2/yes
+check "a backslash in the name survives" "$(has "$NOTIFY_LOG" 'check app-x\x2dy.service.')" yes
 FAKE_FAILED='a.service app-x\x2dy.service' up
 check "the same units: silent the rest of the day" "$(notes)" 2
 echo 2000-01-01 >"$tmp/state/units/a.service"
@@ -232,8 +236,8 @@ dry
 dry
 FAKE_HOME_GB=3 FAKE_FAILED=a.service dry
 sed 's/^/     | /' "$tmp/out"
-check "dry run shows disk" "$(has "$tmp/out" "DRY notify-send -u critical: Low disk space on /home")" yes
-check "dry run shows units" "$(has "$tmp/out" "DRY notify-send -u critical: a.service failed")" yes
+check "dry run shows disk" "$(has "$tmp/out" "DRY notify-send -u critical: /home is almost full")" yes
+check "dry run shows units" "$(has "$tmp/out" "DRY notify-send -u normal: Some description failed")" yes
 check "dry run shows homelab" "$(has "$tmp/out" "DRY telegram crit: homelab не отвечает")" yes
 check "dry run delivers nothing" "$(notes)/$(sent)" 0/0
 
