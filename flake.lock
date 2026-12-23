@@ -39,24 +39,6 @@
         "type": "github"
       }
     },
-    "clin": {
-      "inputs": {
-        "nixpkgs": "nixpkgs_2"
-      },
-      "locked": {
-        "lastModified": 1797693865,
-        "narHash": "sha256-bWwQKmm/Rdf2hL3uzWwxlH4Q65qpc6Z1iBfdq3fbz2k=",
-        "owner": "reekta92",
-        "repo": "clin-rs",
-        "rev": "d4ad0d9458de852806f14bf2936df429ab852e18",
-        "type": "github"
-      },
-      "original": {
-        "owner": "reekta92",
-        "repo": "clin-rs",
-        "type": "github"
-      }
-    },
     "dank-qml-common": {
       "flake": false,
       "locked": {
@@ -380,22 +362,6 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1789785513,
-        "narHash": "sha256-B44WL6h0XoLjJ41bUPJk0X5SDinLCII//6EcBLXKiJ0=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "20b1ddd1aa5ace70c9468305030aa4f9ef79671b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixos-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
-    "nixpkgs_3": {
-      "locked": {
         "lastModified": 1797460341,
         "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
         "owner": "nixos",
@@ -410,7 +376,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_4": {
+    "nixpkgs_3": {
       "locked": {
         "lastModified": 1787631388,
         "narHash": "sha256-vMiXptXarfSdJb1Gkc+FYVOAibuBRj7qxGa8z68q1Uw=",
@@ -426,7 +392,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_5": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1797189117,
         "narHash": "sha256-vrZ57D6py3H5lm1PIVOoIsn2MKetRMkXCz/YKuyb19A=",
@@ -445,7 +411,7 @@
     "pre-commit-hooks": {
       "inputs": {
         "flake-compat": "flake-compat_3",
-        "nixpkgs": "nixpkgs_4"
+        "nixpkgs": "nixpkgs_3"
       },
       "locked": {
         "lastModified": 1793686154,
@@ -491,14 +457,13 @@
       "inputs": {
         "agenix": "agenix",
         "claude-code": "claude-code",
-        "clin": "clin",
         "disko": "disko",
         "dux-greeter": "dux-greeter",
         "dux-shell": "dux-shell",
         "elyprismlauncher": "elyprismlauncher",
         "home-manager": "home-manager",
         "nixos-private": "nixos-private",
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": "nixpkgs_2",
         "pumpkin": "pumpkin",
         "t3-code-nix": "t3-code-nix",
         "zen-browser": "zen-browser"
@@ -547,7 +512,7 @@
     "zen-browser": {
       "inputs": {
         "home-manager": "home-manager_2",
-        "nixpkgs": "nixpkgs_5"
+        "nixpkgs": "nixpkgs_4"
       },
       "locked": {
         "lastModified": 1797964808,

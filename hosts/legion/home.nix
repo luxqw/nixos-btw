@@ -200,7 +200,6 @@
         done
       ''
       + rename zen "zen-beta" "Zen Browser"
-      + rename pkgs.dbeaver-bin "dbeaver" "DBeaver"
       + rename pkgs.thunar "thunar" "Thunar"
       + rename pkgs.btop "btop" "btop"
       + rename pkgs.mpv "mpv" "mpv"));
@@ -857,7 +856,6 @@ in {
       ]
       // assoc "torrent-add.desktop" ["application/x-bittorrent" "x-scheme-handler/magnet"]
       // assoc "thunar.desktop" ["inode/directory"]
-      // assoc "dbeaver.desktop" ["application/x-sqlite3" "application/vnd.sqlite3"]
       // assoc browser [
         "text/html"
         "application/xhtml+xml"
@@ -939,7 +937,6 @@ in {
         thunar
         file-roller
         zed-editor
-        dbeaver-bin
         (writeTextDir "share/mime/packages/go-mod.xml" ''
           <?xml version="1.0" encoding="UTF-8"?>
           <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
@@ -955,7 +952,6 @@ in {
       ];
 
       games = [
-        protonup-qt
         inputs.elyprismlauncher.packages.${system}.default
       ];
 
@@ -993,7 +989,6 @@ in {
         yubikey-manager
         keyhints
         wtype
-        inputs.clin.packages.${system}.default
       ];
 
       network = [
