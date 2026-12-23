@@ -37,6 +37,7 @@ stub curl <<'EOF'
 for a in "$@"; do
   if [[ "$a" == -K ]]; then
     cat >/dev/null
+    [[ " $* " == *" disable_notification=${FAKE_WANT_SILENT:-false} "* ]] || echo "wrong sound" >>"$TG_LOG"
     [[ "${FAKE_TG:-ok}" == fail ]] && exit 22
     printf 'curl %s\n' "${!#}" | tr '\n' ' ' >>"$TG_LOG"
     echo >>"$TG_LOG"
@@ -78,7 +79,7 @@ export LEGION_WATCH_STATE="$tmp/state" LEGION_WATCH_NOTIFY="$tmp/bin/notify" LEG
 fails=0
 home=aa:aa away=bb:bb
 run() { bash -euo pipefail "$here/legion-watch.sh" >"$tmp/out"; }
-up() { FAKE_GW_MAC=$home FAKE_UP=192.168.1.10 run; }
+up() { FAKE_GW_MAC=$home FAKE_UP=192.168.1.10 FAKE_WANT_SILENT=true run; }
 down() { FAKE_GW_MAC=$home run; }
 notes() { wc -l <"$NOTIFY_LOG" | tr -d ' '; }
 sent() { wc -l <"$TG_LOG" | tr -d ' '; }
@@ -156,6 +157,9 @@ FAKE_SEND=ok down
 FAKE_SEND=ok down
 check "statusbot send carries it when it can" \
   "$(cat "$TG_LOG" | cut -d' ' -f1-6)" "statusbot 123:abc_DEF -42 send --level crit"
+check "homelab down is loud at night too" "$(grep -c -- ' --loud$' "$TG_LOG")" 1
+FAKE_SEND=ok up
+check "its recovery is not" "$(sent)/$(tail -n 1 "$TG_LOG" | grep -c -- --loud || true)" 2/0
 
 reset
 up

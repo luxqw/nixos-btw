@@ -85,10 +85,11 @@ telegram() { # level(crit|ok) what where next
     echo "DRY telegram $1: $2 | $3 | $4"
     return 0
   fi
-  local token chat head text silent=false
+  local token chat head text silent=false loud=()
+  if [[ "$1" == crit ]]; then loud=(--loud); fi # homelab is down: this one makes a sound at night too
   telegram_secret || return 1
   if TELEGRAM_TOKEN="$token" TELEGRAM_CHAT_ID="$chat" timeout 60 \
-    "$send" send --level "$1" --what "$2" --where "$3" --next "$4" >/dev/null 2>&1; then
+    "$send" send --level "$1" --what "$2" --where "$3" --next "$4" "${loud[@]}" >/dev/null 2>&1; then
     return 0
   fi
   say "telegram: statusbot send failed, trying curl"
