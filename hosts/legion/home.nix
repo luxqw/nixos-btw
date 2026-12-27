@@ -274,11 +274,8 @@ in {
       autoload -Uz compinit
       zcompdump="''${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump"
       mkdir -p "''${zcompdump:h}"
-      if [[ -f "$zcompdump" && -n "$zcompdump"(#qN.mh+24) ]]; then
-        compinit -C -d "$zcompdump"
-      else
-        compinit -d "$zcompdump"
-      fi
+      # Rebuilds the cache itself when the number of completions changed (about 50 ms).
+      compinit -d "$zcompdump"
       zstyle ':completion:*' menu select
       zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*'
       zstyle ':completion:*' list-colors "''${(s.:.)LS_COLORS}"
