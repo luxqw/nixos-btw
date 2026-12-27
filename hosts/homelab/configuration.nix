@@ -34,7 +34,6 @@
   ports = {
     adguard = 3000;
     beszel = 8090;
-    firefly = 8084;
     flaresolverr = 8191;
     forgejo = 3070; # hosts/homelab/forgejo.nix (HTTP_PORT)
     gatus = 8083;
@@ -158,7 +157,6 @@
   endpointUnit = {
     adguard = "adguardhome";
     beszel = "beszel-hub";
-    firefly = "phpfpm-firefly-iii";
     homepage = "homepage-dashboard";
     immich = "immich-server";
     ipp = "immich-public-proxy";
@@ -189,13 +187,6 @@
   };
 
   loopback = port: "http://127.0.0.1:${toString port}";
-
-  # Firefly is PHP-FPM with no port of its own; the loopback copy is for Gatus and Homepage.
-  firefly = ''
-    root * ${config.services.firefly-iii.package}/public
-    php_fastcgi unix/${config.services.phpfpm.pools.firefly-iii.socket}
-    file_server
-  '';
 
   app = port: sub: icon: description: {
     href = "https://${sub}.${domain}";
@@ -362,7 +353,6 @@ in {
     rutracker = secret "rutracker";
     syncthing-cert = secret "syncthing-cert" // {owner = "syncthing";};
     syncthing-key = secret "syncthing-key" // {owner = "syncthing";};
-    firefly-app-key = secret "firefly-app-key" // {owner = "firefly-iii";};
   };
 
   security.acme = {
@@ -410,11 +400,6 @@ in {
       "music.${domain}" = proxy ports.navidrome;
       "docs.${domain}" = proxy ports.paperless;
       "keep.${domain}" = proxy ports.karakeep;
-      "budget.${domain}" = {
-        useACMEHost = domain;
-        extraConfig = firefly;
-      };
-      "http://127.0.0.1:${toString ports.firefly}".extraConfig = firefly + "bind 127.0.0.1\n";
       "jackett.${domain}" = {
         useACMEHost = domain;
         extraConfig = ''
@@ -532,7 +517,6 @@ in {
         (local "navidrome" "/ping")
         (listening "paperless")
         (listening "karakeep")
-        (local "firefly" "/health")
         (listening "t3code")
         (listening "telegram-mcp")
         (local "forgejo" "/api/healthz")
@@ -639,7 +623,6 @@ in {
         "Personal" = [
           {Paperless = app ports.paperless "docs" "paperless-ngx.svg" "Documents and scans";}
           {Karakeep = app ports.karakeep "keep" "karakeep.svg" "Bookmarks and articles";}
-          {"Firefly III" = app ports.firefly "budget" "firefly-iii.svg" "Budget";}
         ];
       }
       {
@@ -959,22 +942,6 @@ in {
       HOSTNAME = "127.0.0.1";
       CRAWLER_FULL_PAGE_ARCHIVE = "true";
       CRAWLER_STORE_SCREENSHOT = "true";
-    };
-  };
-
-  services.firefly-iii = {
-    enable = true;
-    poolConfig = {
-      "listen.owner" = config.services.caddy.user;
-      "listen.group" = config.services.caddy.group;
-    };
-    settings = {
-      APP_URL = "https://budget.${domain}";
-      APP_KEY_FILE = config.age.secrets.firefly-app-key.path;
-      TZ = config.time.timeZone;
-      MAIL_MAILER = "log";
-      ENABLE_EXCHANGE_RATES = "true";
-      ENABLE_EXTERNAL_RATES = "true";
     };
   };
 
