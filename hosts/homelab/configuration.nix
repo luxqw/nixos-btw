@@ -39,7 +39,6 @@
     forgejo = 3070; # hosts/homelab/forgejo.nix (HTTP_PORT)
     gatus = 8083;
     harmonia = 5000;
-    homemusic = 8092;
     homepage = 8082;
     immich = 2283;
     ipp = 3010;
@@ -63,26 +62,6 @@
   photos = "/srv/photos";
   cloud = "/srv/cloud";
   music = "/srv/music";
-
-  # HomeMusic Hub: stays off until secrets/homelab/homemusic.age exists (wizards/homemusic.sh).
-  hubEnabled = builtins.pathExists ../../secrets/homelab/homemusic.age;
-  hubRev = "f852fca71885eb1bb4797d420f96325864ca6775";
-  hubSrc = pkgs.fetchFromGitHub {
-    owner = "justman-1";
-    repo = "HomeMusic-public";
-    rev = hubRev;
-    hash = "sha256-aMSIwUjfdqVgmOuvAGUpT7bnFr1LZVwI3kAy/sbF7O4=";
-  };
-  # A stable tag: a rev bump rebuilds and restarts in the background instead of failing the switch.
-  hubImage = "localhost/homemusic-hub:pinned";
-  # hitmoz answers 403 to Serbian IPs, and its retries ran YouTube searches into their timeout.
-  hubConfig = pkgs.runCommand "homemusic-config.yaml" {nativeBuildInputs = [pkgs.yq-go];} ''
-    yq '.sources.default = ["ytdlp"] | .sources.ru = ["hitmos_fm", "soundcloud", "yt_reupload", "ytdlp"]' \
-      ${hubSrc}/config.example.yaml > $out
-  '';
-  hubRoot = "/srv/homemusic";
-  hubData = "/var/lib/homemusic-hub";
-  potPort = 4416;
 
   photosRepo = "/var/backup/photos";
   filesRepo = "/var/backup/files";
@@ -180,7 +159,6 @@
     adguard = "adguardhome";
     beszel = "beszel-hub";
     firefly = "phpfpm-firefly-iii";
-    homemusic = "podman-homemusic-hub";
     homepage = "homepage-dashboard";
     immich = "immich-server";
     ipp = "immich-public-proxy";
@@ -364,7 +342,6 @@ in {
 
   users.mutableUsers = false;
   users.users.lux = {
-    # The Hub container runs as lux:media, so the uid has to be known at build time.
     uid = 1000;
     extraGroups = ["wheel"];
     hashedPasswordFile = config.age.secrets.lux-password.path;
@@ -409,48 +386,46 @@ in {
     # briefly absent (networkd lease renew, wg restart); it also hides a changed DHCP address, so lanIp must stay reserved.
     # Rollback to the wildcard needs manual steps while tailscaled holds 100.68.80.24:443/8443 (see the D2 rollout plan).
     globalConfig = "default_bind ${lanIp} ${wgIp} 127.0.0.1";
-    virtualHosts =
-      {
-        "home.${domain}" = proxy ports.homepage;
-        "beszel.${domain}" = proxy ports.beszel;
-        "status.${domain}" = proxy ports.gatus;
-        "forgejo.${domain}" = proxy ports.forgejo;
-        "disks.${domain}" = proxy ports.scrutiny;
-        "cache.${domain}" = proxy ports.harmonia;
-        "adguard.${domain}" = guarded ports.adguard;
-        "jellyfin.${domain}" = proxy ports.jellyfin;
-        "torrent.${domain}" = guarded ports.qbittorrent;
-        "torrserver.${domain}" = guarded ports.torrserver;
-        "sync.${domain}" = guarded ports.syncthing;
-        "vault.${domain}" = proxy ports.vaultwarden;
-        "photos.${domain}" = proxy ports.immich;
-        "share.${domain}" =
-          proxy ports.ipp
-          // {
-            serverAliases = ["share.${domain}:${toString publicPort}"];
-          };
-        "cloud.${domain}" = proxy ports.opencloud;
-        "dav.${domain}" = proxy ports.webdav;
-        "music.${domain}" = proxy ports.navidrome;
-        "docs.${domain}" = proxy ports.paperless;
-        "keep.${domain}" = proxy ports.karakeep;
-        "budget.${domain}" = {
-          useACMEHost = domain;
-          extraConfig = firefly;
+    virtualHosts = {
+      "home.${domain}" = proxy ports.homepage;
+      "beszel.${domain}" = proxy ports.beszel;
+      "status.${domain}" = proxy ports.gatus;
+      "forgejo.${domain}" = proxy ports.forgejo;
+      "disks.${domain}" = proxy ports.scrutiny;
+      "cache.${domain}" = proxy ports.harmonia;
+      "adguard.${domain}" = guarded ports.adguard;
+      "jellyfin.${domain}" = proxy ports.jellyfin;
+      "torrent.${domain}" = guarded ports.qbittorrent;
+      "torrserver.${domain}" = guarded ports.torrserver;
+      "sync.${domain}" = guarded ports.syncthing;
+      "vault.${domain}" = proxy ports.vaultwarden;
+      "photos.${domain}" = proxy ports.immich;
+      "share.${domain}" =
+        proxy ports.ipp
+        // {
+          serverAliases = ["share.${domain}:${toString publicPort}"];
         };
-        "http://127.0.0.1:${toString ports.firefly}".extraConfig = firefly + "bind 127.0.0.1\n";
-        "jackett.${domain}" = {
-          useACMEHost = domain;
-          extraConfig = ''
-            @ui not path /api/* /dl/*
-            basic_auth @ui {
-              lux {$ADMIN_HASH}
-            }
-            reverse_proxy 127.0.0.1:${toString ports.jackett}
-          '';
-        };
-      }
-      // lib.optionalAttrs hubEnabled {"musichub.${domain}" = proxy ports.homemusic;};
+      "cloud.${domain}" = proxy ports.opencloud;
+      "dav.${domain}" = proxy ports.webdav;
+      "music.${domain}" = proxy ports.navidrome;
+      "docs.${domain}" = proxy ports.paperless;
+      "keep.${domain}" = proxy ports.karakeep;
+      "budget.${domain}" = {
+        useACMEHost = domain;
+        extraConfig = firefly;
+      };
+      "http://127.0.0.1:${toString ports.firefly}".extraConfig = firefly + "bind 127.0.0.1\n";
+      "jackett.${domain}" = {
+        useACMEHost = domain;
+        extraConfig = ''
+          @ui not path /api/* /dl/*
+          basic_auth @ui {
+            lux {$ADMIN_HASH}
+          }
+          reverse_proxy 127.0.0.1:${toString ports.jackett}
+        '';
+      };
+    };
   };
 
   services.adguardhome = {
@@ -537,67 +512,65 @@ in {
         address = "127.0.0.1";
         port = ports.gatus;
       };
-      endpoints =
-        [
-          (local "adguard" "/")
-          (local "beszel" "/")
-          (local "scrutiny" "/web/dashboard")
-          (local "homepage" "/")
-          (local "harmonia" "/nix-cache-info")
-          (local "jellyfin" "/health")
-          (local "qbittorrent" "/")
-          (local "flaresolverr" "/")
-          (local "torrserver" "/echo")
-          (local "syncthing" "/rest/noauth/health")
-          (listening "jackett")
-          (local "vaultwarden" "/alive")
-          (local "immich" "/api/server/ping")
-          (listening "ipp")
-          (listening "opencloud")
-          (listening "webdav")
-          (local "navidrome" "/ping")
-          (listening "paperless")
-          (listening "karakeep")
-          (local "firefly" "/health")
-          (listening "t3code")
-          (listening "telegram-mcp")
-          (local "forgejo" "/api/healthz")
-          {
-            name = "pumpkin";
-            url = "tcp://${pumpkin.localAddress}:${toString pumpkin.port}";
-            interval = "1m";
-            conditions = ["[CONNECTED] == true"];
-            alerts = gatusAlert {
-              where = "homelab, Minecraft server, port ${toString pumpkin.port}";
-              next = "systemctl status container@pumpkin";
-            };
-          }
-          {
-            name = "certificate";
-            url = "https://home.${domain}";
-            interval = "1h";
-            conditions = ["[CERTIFICATE_EXPIRATION] > 240h"];
-            alerts = gatusAlert {
-              where = "certificate ${domain}, threshold 10 days before it expires";
-              next = "systemctl list-units --all 'acme-*'";
-            };
-          }
-          {
-            name = "dns";
-            url = "127.0.0.1";
-            interval = "1m";
-            dns = {
-              query-name = "nixos.org";
-              query-type = "A";
-            };
-            conditions = ["[DNS_RCODE] == NOERROR"];
-            alerts = gatusAlert {
-              where = "homelab, DNS for the whole home network";
-              next = "systemctl status adguardhome";
-            };
-          }
-        ]
-        ++ lib.optional hubEnabled (local "homemusic" "/healthz");
+      endpoints = [
+        (local "adguard" "/")
+        (local "beszel" "/")
+        (local "scrutiny" "/web/dashboard")
+        (local "homepage" "/")
+        (local "harmonia" "/nix-cache-info")
+        (local "jellyfin" "/health")
+        (local "qbittorrent" "/")
+        (local "flaresolverr" "/")
+        (local "torrserver" "/echo")
+        (local "syncthing" "/rest/noauth/health")
+        (listening "jackett")
+        (local "vaultwarden" "/alive")
+        (local "immich" "/api/server/ping")
+        (listening "ipp")
+        (listening "opencloud")
+        (listening "webdav")
+        (local "navidrome" "/ping")
+        (listening "paperless")
+        (listening "karakeep")
+        (local "firefly" "/health")
+        (listening "t3code")
+        (listening "telegram-mcp")
+        (local "forgejo" "/api/healthz")
+        {
+          name = "pumpkin";
+          url = "tcp://${pumpkin.localAddress}:${toString pumpkin.port}";
+          interval = "1m";
+          conditions = ["[CONNECTED] == true"];
+          alerts = gatusAlert {
+            where = "homelab, Minecraft server, port ${toString pumpkin.port}";
+            next = "systemctl status container@pumpkin";
+          };
+        }
+        {
+          name = "certificate";
+          url = "https://home.${domain}";
+          interval = "1h";
+          conditions = ["[CERTIFICATE_EXPIRATION] > 240h"];
+          alerts = gatusAlert {
+            where = "certificate ${domain}, threshold 10 days before it expires";
+            next = "systemctl list-units --all 'acme-*'";
+          };
+        }
+        {
+          name = "dns";
+          url = "127.0.0.1";
+          interval = "1m";
+          dns = {
+            query-name = "nixos.org";
+            query-type = "A";
+          };
+          conditions = ["[DNS_RCODE] == NOERROR"];
+          alerts = gatusAlert {
+            where = "homelab, DNS for the whole home network";
+            next = "systemctl status adguardhome";
+          };
+        }
+      ];
     };
   };
 
@@ -637,24 +610,22 @@ in {
     ];
     services = [
       {
-        "Media" =
-          [
-            {Jellyfin = app ports.jellyfin "jellyfin" "jellyfin.svg" "Movies and series";}
-            {Navidrome = app ports.navidrome "music" "navidrome.svg" "Music";}
-            {
-              qBittorrent =
-                app ports.qbittorrent "torrent" "qbittorrent.svg" "Downloads"
-                // {
-                  widget = {
-                    type = "qbittorrent";
-                    url = loopback ports.qbittorrent;
-                  };
+        "Media" = [
+          {Jellyfin = app ports.jellyfin "jellyfin" "jellyfin.svg" "Movies and series";}
+          {Navidrome = app ports.navidrome "music" "navidrome.svg" "Music";}
+          {
+            qBittorrent =
+              app ports.qbittorrent "torrent" "qbittorrent.svg" "Downloads"
+              // {
+                widget = {
+                  type = "qbittorrent";
+                  url = loopback ports.qbittorrent;
                 };
-            }
-            {Jackett = app ports.jackett "jackett" "jackett.svg" "Tracker search";}
-            {TorrServer = app ports.torrserver "torrserver" "torrserver.png" "Torrent streaming for Lampa";}
-          ]
-          ++ lib.optional hubEnabled {"HomeMusic Hub" = app ports.homemusic "musichub" "mdi-music-box-multiple" "Music search and download";};
+              };
+          }
+          {Jackett = app ports.jackett "jackett" "jackett.svg" "Tracker search";}
+          {TorrServer = app ports.torrserver "torrserver" "torrserver.png" "Torrent streaming for Lampa";}
+        ];
       }
       {
         "Files" = [
@@ -1365,146 +1336,17 @@ in {
   services.navidrome = {
     enable = true;
     group = "media";
-    settings =
-      lib.recursiveUpdate {
-        Address = "127.0.0.1";
-        Port = ports.navidrome;
-        MusicFolder = music;
-        BaseUrl = "https://music.${domain}";
-        Scanner.Schedule = "@every 1h";
-        ListenBrainz.Enabled = true;
-        EnableInsightsCollector = false;
-      } (lib.optionalAttrs hubEnabled {
-        # The Hub links its files to Navidrome songs by path. No PID.* rules: they would re-key the existing library.
-        Subsonic.DefaultReportRealPath = true;
-        Scanner.PurgeMissing = "never";
-        Tags = {
-          homemusic_track_id.Aliases = ["homemusic_track_id" "txxx:homemusic_track_id" "----:com.apple.itunes:homemusic_track_id"];
-          homemusic_album_id = {
-            Aliases = ["homemusic_album_id" "txxx:homemusic_album_id" "----:com.apple.itunes:homemusic_album_id"];
-            Album = true;
-          };
-        };
-      });
+    settings = {
+      Address = "127.0.0.1";
+      Port = ports.navidrome;
+      MusicFolder = music;
+      BaseUrl = "https://music.${domain}";
+      Scanner.Schedule = "@every 1h";
+      ListenBrainz.Enabled = true;
+      EnableInsightsCollector = false;
+    };
   };
   systemd.services.navidrome.unitConfig.RequiresMountsFor = [music];
-
-  # Both Hub containers share the host network and listen on loopback only.
-  virtualisation = lib.mkIf hubEnabled {
-    podman.enable = true;
-    # Podman 6 ships no search registries; the Hub Dockerfile uses short names (denoland/deno:…).
-    containers.registries.settings.unqualified-search-registries = ["docker.io"];
-    oci-containers = {
-      backend = "podman";
-      containers = {
-        # bgutil 2.0.2 takes --host; the image's default CMD binds 0.0.0.0.
-        youtube-pot = {
-          image = "brainicism/bgutil-ytdlp-pot-provider:2.0.2";
-          # Pulled when the Hub starts (dependsOn), so a Docker Hub outage can't fail a switch.
-          autoStart = false;
-          cmd = ["--host" "127.0.0.1" "--port" (toString potPort)];
-          extraOptions = ["--network=host" "--init" "--cap-drop=ALL" "--security-opt=no-new-privileges"];
-        };
-
-        homemusic-hub = {
-          image = hubImage;
-          # Built locally by homemusic-build, never pulled; that unit starts it, not the switch.
-          pull = "never";
-          autoStart = false;
-          dependsOn = ["youtube-pot"];
-          # lux:media owns what beets and abcde wrote to the library, and Navidrome reads it by group.
-          user = "${toString config.users.users.lux.uid}:${toString config.users.groups.media.gid}";
-          cmd = [
-            "uvicorn"
-            "app.main:app"
-            "--host"
-            "127.0.0.1"
-            "--port"
-            (toString ports.homemusic)
-            "--proxy-headers"
-            "--forwarded-allow-ips"
-            "127.0.0.1"
-            "--no-access-log"
-          ];
-          environment = {
-            MUSIC_ROOT = "/music";
-            DATA_DIR = "/data";
-            HOME = "/data";
-            CONFIG_FILE = "/config/config.yaml";
-            NAVIDROME_URL = loopback ports.navidrome;
-            YTDLP_POT_BASE_URL = loopback potPort;
-            YTDLP_CACHE_DIR = "/data/yt-dlp-cache";
-            PUBLIC_MUSIC_URL = "https://music.${domain}";
-            PUBLIC_HUB_URL = "https://musichub.${domain}";
-            TIMEZONE = "Europe/Belgrade";
-            EMBEDDER_URL = "";
-          };
-          environmentFiles = [config.age.secrets.homemusic.path];
-          volumes = [
-            "${hubData}:/data"
-            "${hubRoot}:/music"
-            "${music}:/music/library"
-            "${hubConfig}:/config/config.yaml:ro"
-          ];
-          extraOptions = ["--network=host" "--init" "--cap-drop=ALL" "--security-opt=no-new-privileges"];
-        };
-      };
-    };
-  };
-
-  age.secrets.homemusic = lib.mkIf hubEnabled (secret "homemusic");
-
-  systemd.tmpfiles.settings."10-homemusic" = lib.mkIf hubEnabled (lib.genAttrs [hubData hubRoot "${hubRoot}/library" "${hubRoot}/staging" "${hubRoot}/.trash" "${hubRoot}/.backups"] (_: {
-    d = {
-      user = "lux";
-      group = "media";
-      mode = "0755";
-    };
-  }));
-
-  # The Hub's source is a Nix store path, so the image is built here, once per pinned revision.
-  # A timer runs it after boot and after a rev bump, so a long or failed build never blocks or
-  # fails deploy-homelab.
-  systemd.services.homemusic-build = lib.mkIf hubEnabled {
-    description = "Build the HomeMusic Hub image";
-    wants = ["network-online.target"];
-    after = ["network-online.target"];
-    path = [config.virtualisation.podman.package config.systemd.package];
-    # A switch must never restart (and wait on) a running build; the timer picks up a new rev.
-    restartIfChanged = false;
-    script = ''
-      built=$(podman image inspect --format '{{index .Labels "homemusic.rev"}}' ${hubImage} 2>/dev/null || true)
-      if [ "$built" = ${hubRev} ]; then
-        systemctl start --no-block podman-homemusic-hub.service
-      else
-        podman build --label homemusic.rev=${hubRev} -t ${hubImage} -f ${hubSrc}/hub/Dockerfile ${hubSrc}
-        podman image prune -f
-        systemctl restart --no-block podman-homemusic-hub.service
-      fi
-    '';
-    serviceConfig = {
-      Type = "oneshot";
-      TimeoutStartSec = "1h";
-    };
-  };
-
-  systemd.timers.homemusic-build = lib.mkIf hubEnabled {
-    wantedBy = ["timers.target"];
-    restartTriggers = [hubRev];
-    # The re-check catches a rev bump deployed while an older build was still running.
-    timerConfig = {
-      OnActiveSec = "1min";
-      OnUnitInactiveSec = "6h";
-    };
-  };
-
-  # Not ordered after homemusic-build: that unit starts the Hub itself, and the ordering would make
-  # a switch-driven restart wait behind a running build.
-  systemd.services.podman-homemusic-hub = lib.mkIf hubEnabled {
-    requires = ["navidrome.service"];
-    after = ["navidrome.service"];
-    unitConfig.RequiresMountsFor = [music hubRoot];
-  };
 
   system.stateVersion = "26.11";
 }

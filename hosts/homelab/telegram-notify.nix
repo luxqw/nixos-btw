@@ -69,7 +69,6 @@ in {
       forgejo-dump = "Forgejo backup";
       gatus = "site checks (Gatus)";
       harmonia = "nix build cache";
-      homemusic-build = "HomeMusic build";
       homepage-dashboard = "home page";
       immich-machine-learning = "photo recognition (Immich)";
       immich-public-proxy = "public photo links";
@@ -95,8 +94,6 @@ in {
       paperless-task-queue = "document processing (Paperless)";
       paperless-web = "documents (Paperless)";
       phpfpm-firefly-iii = "finances (Firefly)";
-      podman-homemusic-hub = "HomeMusic";
-      podman-youtube-pot = "YouTube access for downloads";
       postgresql = "PostgreSQL database";
       qbittorrent = "torrent downloads (qBittorrent)";
       redis-immich = "Immich cache";
