@@ -351,18 +351,6 @@ in {
     iptables -w -A nixos-fw -i ${link} -s 192.168.1.0/24 -p udp --dport 53317 -j nixos-fw-accept
   '') ["wlp4s0" "eno1"];
 
-  services.zerotierone = {
-    enable = true;
-    joinNetworks = [
-      "159924d630a2b0a0"
-    ];
-  };
-
-  services.v2raya = {
-    enable = true;
-    cliPackage = pkgs.xray;
-  };
-
   networking.wg-quick.interfaces = lib.genAttrs tunnelNames (name: {
     configFile = config.age.secrets.${name}.path;
     autostart = !(builtins.elem name manualTunnels);
@@ -733,12 +721,6 @@ in {
   programs.wireshark = {
     enable = true;
     package = pkgs.wireshark;
-  };
-
-  # Temporary: Throne VPN client with TUN mode (core gets its privileges here).
-  programs.throne = {
-    enable = true;
-    tunMode.enable = true;
   };
 
   # DMS Quick Capture's screen recording backend (needs its capability wrapper).
