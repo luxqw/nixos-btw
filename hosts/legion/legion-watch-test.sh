@@ -110,11 +110,11 @@ down
 check "two failures stay silent" "$(notes)/$(sent)" 0/0
 down
 check "the third failure: one desktop, one Telegram" "$(notes)/$(sent)" 1/1
-check "without statusbot send, curl carries the text" "$(has "$TG_LOG" "curl text=🔴 Сбой · homelab не отвечает")" yes
+check "without statusbot send, curl carries the text" "$(has "$TG_LOG" "curl text=🔴 Failure · homelab does not answer")" yes
 down
 check "the fourth failure is silent" "$(notes)/$(sent)" 1/1
 up
-check "recovery: one more of each" "$(notes)/$(sent)/$(has "$TG_LOG" "✅ Снова в порядке")" 2/2/yes
+check "recovery: one more of each" "$(notes)/$(sent)/$(has "$TG_LOG" "✅ Back to normal")" 2/2/yes
 up
 check "up again stays silent" "$(notes)/$(sent)" 2/2
 
@@ -238,7 +238,7 @@ FAKE_HOME_GB=3 FAKE_FAILED=a.service dry
 sed 's/^/     | /' "$tmp/out"
 check "dry run shows disk" "$(has "$tmp/out" "DRY notify-send -u critical: /home is almost full")" yes
 check "dry run shows units" "$(has "$tmp/out" "DRY notify-send -u normal: Some description failed")" yes
-check "dry run shows homelab" "$(has "$tmp/out" "DRY telegram crit: homelab не отвечает")" yes
+check "dry run shows homelab" "$(has "$tmp/out" "DRY telegram crit: homelab does not answer")" yes
 check "dry run delivers nothing" "$(notes)/$(sent)" 0/0
 
 if ((fails)); then

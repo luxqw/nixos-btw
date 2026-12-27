@@ -36,7 +36,7 @@ in {
     names = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = {};
-      description = "Short Russian name of a service (without `.service`; `x@` for every instance of x) for the owner's messages. Without one the systemd description is used.";
+      description = "Short name of a service (without `.service`; `x@` for every instance of x) for the owner's messages. Without one the systemd description is used.";
     };
     apiBase = lib.mkOption {
       type = lib.types.str;
@@ -51,72 +51,72 @@ in {
     # every start of any other unit. Core dumps still work the old way.
     services.telegram-notify.exclude = ["systemd-coredump-register"];
 
-    # Read as «Сбой · <name>» and «Снова в порядке · <name>», so a noun. Units of nixos-private are named there.
+    # Read as «Failure · <name>» and «Back to normal · <name>», so a noun. Units of nixos-private are named there.
     services.telegram-notify.names = {
-      "acme-order-renew-rakhmatullin.dev" = "обновление сертификата сайтов";
-      "acme-rakhmatullin.dev" = "сертификат сайтов";
-      adguardhome = "AdGuard, домашний DNS";
-      backup-vaultwarden = "бэкап паролей (Vaultwarden)";
-      beszel-agent = "сбор нагрузки сервера (Beszel)";
-      beszel-hub = "графики нагрузки (Beszel)";
-      btrbk-local = "локальные снимки дисков";
-      caddy = "вход на все сайты homelab (Caddy)";
-      "container@pumpkin" = "сервер Minecraft";
-      firefly-iii-cron = "ежедневная задача Firefly";
-      firefly-iii-setup = "подготовка Firefly";
-      flaresolverr = "обход защиты сайтов для поиска торрентов";
-      forgejo = "Forgejo, домашний git";
-      forgejo-dump = "бэкап Forgejo";
-      gatus = "проверка сайтов (Gatus)";
-      harmonia = "кэш сборок nix";
-      homemusic-build = "сборка HomeMusic";
-      homepage-dashboard = "домашняя страница";
-      immich-machine-learning = "распознавание фото (Immich)";
-      immich-public-proxy = "публичные ссылки на фото";
-      immich-server = "фото (Immich)";
-      influxdb2 = "база здоровья дисков (InfluxDB)";
-      jackett = "поиск торрентов (Jackett)";
-      jackett-indexers = "настройка поиска торрентов (Jackett)";
-      jellyfin = "фильмы (Jellyfin)";
-      karakeep-browser = "браузер закладок (Karakeep)";
-      karakeep-web = "закладки (Karakeep)";
-      karakeep-workers = "обработка закладок (Karakeep)";
-      meilisearch = "поиск по закладкам (Meilisearch)";
-      navidrome = "музыка (Navidrome)";
-      nftables = "файрвол";
-      nh-clean = "очистка старых сборок nix";
-      nix-gc = "очистка хранилища nix";
-      nix-optimise = "сжатие хранилища nix";
-      no-clean-shutdown = "проверка прошлого выключения";
-      opencloud = "облако файлов (OpenCloud)";
-      paperless-consumer = "приём документов (Paperless)";
-      paperless-exporter = "выгрузка документов (Paperless)";
-      paperless-scheduler = "расписание Paperless";
-      paperless-task-queue = "обработка документов (Paperless)";
-      paperless-web = "документы (Paperless)";
-      phpfpm-firefly-iii = "финансы (Firefly)";
+      "acme-order-renew-rakhmatullin.dev" = "site certificate renewal";
+      "acme-rakhmatullin.dev" = "site certificate";
+      adguardhome = "AdGuard, home DNS";
+      backup-vaultwarden = "password backup (Vaultwarden)";
+      beszel-agent = "server load collector (Beszel)";
+      beszel-hub = "load charts (Beszel)";
+      btrbk-local = "local disk snapshots";
+      caddy = "entry to all homelab sites (Caddy)";
+      "container@pumpkin" = "Minecraft server";
+      firefly-iii-cron = "Firefly daily job";
+      firefly-iii-setup = "Firefly setup";
+      flaresolverr = "site protection bypass for torrent search";
+      forgejo = "Forgejo, home git";
+      forgejo-dump = "Forgejo backup";
+      gatus = "site checks (Gatus)";
+      harmonia = "nix build cache";
+      homemusic-build = "HomeMusic build";
+      homepage-dashboard = "home page";
+      immich-machine-learning = "photo recognition (Immich)";
+      immich-public-proxy = "public photo links";
+      immich-server = "photos (Immich)";
+      influxdb2 = "disk health database (InfluxDB)";
+      jackett = "torrent search (Jackett)";
+      jackett-indexers = "torrent search setup (Jackett)";
+      jellyfin = "movies (Jellyfin)";
+      karakeep-browser = "bookmark browser (Karakeep)";
+      karakeep-web = "bookmarks (Karakeep)";
+      karakeep-workers = "bookmark processing (Karakeep)";
+      meilisearch = "bookmark search (Meilisearch)";
+      navidrome = "music (Navidrome)";
+      nftables = "firewall";
+      nh-clean = "old nix build cleanup";
+      nix-gc = "nix store cleanup";
+      nix-optimise = "nix store optimisation";
+      no-clean-shutdown = "check of the last shutdown";
+      opencloud = "file cloud (OpenCloud)";
+      paperless-consumer = "document intake (Paperless)";
+      paperless-exporter = "document export (Paperless)";
+      paperless-scheduler = "Paperless scheduler";
+      paperless-task-queue = "document processing (Paperless)";
+      paperless-web = "documents (Paperless)";
+      phpfpm-firefly-iii = "finances (Firefly)";
       podman-homemusic-hub = "HomeMusic";
-      podman-youtube-pot = "доступ к YouTube для загрузок";
-      postgresql = "база данных PostgreSQL";
-      qbittorrent = "загрузка торрентов (qBittorrent)";
-      redis-immich = "кэш Immich";
-      redis-paperless = "кэш Paperless";
-      restic-backups-files = "бэкап файлов";
-      restic-backups-local = "локальный бэкап";
-      restic-backups-offsite = "бэкап во внешнее хранилище";
-      restic-backups-photos = "бэкап фото";
-      restore-test = "пробное восстановление из бэкапа";
-      scrutiny = "здоровье дисков (Scrutiny)";
-      scrutiny-collector = "опрос здоровья дисков";
-      smartd = "слежение за дисками (smartd)";
-      sshd = "вход по SSH";
-      statusbot-check = "утренняя проверка homelab";
-      syncthing = "синхронизация файлов (Syncthing)";
-      syncthing-init = "настройка Syncthing";
+      podman-youtube-pot = "YouTube access for downloads";
+      postgresql = "PostgreSQL database";
+      qbittorrent = "torrent downloads (qBittorrent)";
+      redis-immich = "Immich cache";
+      redis-paperless = "Paperless cache";
+      restic-backups-files = "file backup";
+      restic-backups-local = "local backup";
+      restic-backups-offsite = "offsite backup";
+      restic-backups-photos = "photo backup";
+      restore-test = "trial restore from backup";
+      scrutiny = "disk health (Scrutiny)";
+      scrutiny-collector = "disk health poll";
+      smartd = "disk monitoring (smartd)";
+      sshd = "SSH login";
+      statusbot-check = "homelab morning check";
+      syncthing = "file sync (Syncthing)";
+      syncthing-init = "Syncthing setup";
       tailscaled = "Tailscale";
-      torrserver = "просмотр торрентов (TorrServer)";
-      vaultwarden = "пароли (Vaultwarden)";
-      webdav = "файлы по WebDAV";
+      torrserver = "torrent streaming (TorrServer)";
+      vaultwarden = "passwords (Vaultwarden)";
+      webdav = "files over WebDAV";
     };
 
     systemd.services."notify-telegram@" = {
@@ -163,17 +163,17 @@ in {
 
         # Set by systemd when one unit triggered this; empty for a start by hand.
         case ''${MONITOR_SERVICE_RESULT:-} in
-          exit-code) why="завершение с ошибкой, код ''${MONITOR_EXIT_STATUS:-?}" ;;
-          signal | core-dump) why="процесс убит, сигнал ''${MONITOR_EXIT_STATUS:-?}" ;;
-          timeout) why="слишком долго, остановка по времени" ;;
-          oom-kill) why="не хватило памяти" ;;
-          start-limit-hit) why="не запускается, слишком много попыток" ;;
-          success) why="сбой при запуске или остановке" ;; # e.g. a failed dependency
-          "") why="причина неизвестна" ;;
+          exit-code) why="exited with an error, code ''${MONITOR_EXIT_STATUS:-?}" ;;
+          signal | core-dump) why="process killed, signal ''${MONITOR_EXIT_STATUS:-?}" ;;
+          timeout) why="took too long, stopped by the timeout" ;;
+          oom-kill) why="out of memory" ;;
+          start-limit-hit) why="does not start, too many attempts" ;;
+          success) why="failed while starting or stopping" ;; # e.g. a failed dependency
+          "") why="reason unknown" ;;
           *) why=$MONITOR_SERVICE_RESULT ;;
         esac
         if ! ${lib.getExe statusbot} send --level crit --what "$name" --where "homelab — $why" \
-          --next "перешли это агенту (\`$unit\`)"; then
+          --next "forward this to an agent (\`$unit\`)"; then
           # The fallback shares nothing with statusbot but the token, which stays out of argv, and the quiet night (send.go).
           hour=$(date +%-H) silent=false
           if [ "$hour" -ge 23 ] || [ "$hour" -lt 9 ]; then silent=true; fi
@@ -181,7 +181,7 @@ in {
             curl -sf --max-time 20 --retry 3 -o /dev/null -K - \
               --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
               -d "disable_notification=$silent" \
-              --data-urlencode "text=🔴 Сбой · $name"$'\n'"▸ homelab — $why"$'\n'"Дальше: перешли это агенту ($unit)"
+              --data-urlencode "text=🔴 Failure · $name"$'\n'"▸ homelab — $why"$'\n'"Next: forward this to an agent ($unit)"
         fi
         touch -- "$stamp"
       '';
@@ -213,9 +213,9 @@ in {
         back=$(($(date +%s) - up))
         echo "the previous run ended without a shutdown"
         for _ in $(seq 40); do
-          ${lib.getExe statusbot} send --level warn --what "homelab выключился без завершения работы" \
-            --where "homelab — пропал $(date -d "@$gone" '+%d.%m %H:%M'), включился $(date -d "@$back" '+%d.%m %H:%M'), это $(((back - gone) / 60)) мин" \
-            --next "проверь, был ли дома свет" && exit 0
+          ${lib.getExe statusbot} send --level warn --what "homelab went off without a shutdown" \
+            --where "homelab — gone since $(date -d "@$gone" '+%d.%m %H:%M'), back at $(date -d "@$back" '+%d.%m %H:%M'), down for $(((back - gone) / 60)) min" \
+            --next "check whether the power was out at home" && exit 0
           sleep 30
         done
         exit 1
@@ -259,8 +259,8 @@ in {
       method = "POST";
       headers.Content-Type = "application/json";
       placeholders.ALERT_TRIGGERED_OR_RESOLVED = {
-        TRIGGERED = ''false,"text":"🔴 Сбой · не отвечает '';
-        RESOLVED = ''true,"text":"✅ Снова в порядке · '';
+        TRIGGERED = ''false,"text":"🔴 Failure · no answer from '';
+        RESOLVED = ''true,"text":"✅ Back to normal · '';
       };
       default-alert = {
         failure-threshold = 3;

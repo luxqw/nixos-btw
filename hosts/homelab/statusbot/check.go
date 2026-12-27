@@ -85,7 +85,7 @@ func (b *Bot) homelabProblems() []problem {
 		if c.ok {
 			continue
 		}
-		why := "мало копий или носителей"
+		why := "too few copies or media"
 		if len(c.bad) > 0 {
 			why = c.bad[0]
 		}
@@ -162,31 +162,31 @@ func forward(units ...problem) string {
 	for i, u := range units {
 		names[i] = "`" + strings.TrimSuffix(u.Name, ".service") + "`"
 	}
-	return "перешли это агенту (" + strings.Join(names, ", ") + ")"
+	return "forward this to an agent (" + strings.Join(names, ", ") + ")"
 }
 
 // wording is the problem for the owner: what (without a number), the fact, the next step, and the label its recovery gets.
 func (p problem) wording() (what, fact, next, label string) {
 	switch p.Kind {
 	case kindUnitList:
-		return "не читается список юнитов", "systemctl не отвечает", "`systemctl --failed`", "список юнитов"
+		return "the unit list cannot be read", "systemctl does not answer", "`systemctl --failed`", "unit list"
 	case kindUnit:
-		return p.Detail, "до сих пор не работает", forward(p), p.Detail
+		return p.Detail, "still not working", forward(p), p.Detail
 	case kindGatusDown:
-		return "не отвечает Gatus", "проверки сайтов не идут", "`systemctl status gatus`", "Gatus"
+		return "no answer from Gatus", "the site checks are not running", "`systemctl status gatus`", "Gatus"
 	case kindDisk:
 		if p.Detail == "" {
-			return "диск не читается", p.Name + " не смонтирован или не отвечает", "`findmnt " + p.Name + "`", "диск " + p.Name
+			return "a disk cannot be read", p.Name + " is not mounted or does not answer", "`findmnt " + p.Name + "`", "disk " + p.Name
 		}
-		return "диск почти полон", p.Name + " занят на " + p.Detail, "`sudo du -xhd1 " + p.Name + " | sort -h`", "место на " + p.Name
+		return "a disk is almost full", p.Name + " is " + p.Detail + " full", "`sudo du -xhd1 " + p.Name + " | sort -h`", "space on " + p.Name
 	case kindSmartDown:
-		return "не отвечает Scrutiny", "здоровье дисков неизвестно", "`systemctl status scrutiny`", "Scrutiny"
+		return "no answer from Scrutiny", "disk health is unknown", "`systemctl status scrutiny`", "Scrutiny"
 	case kindSmart:
-		return "диск отказывает", "SMART диска " + p.Name, "проверь бэкапы и открой Scrutiny", "SMART диска " + p.Name
+		return "a disk is failing", "SMART of disk " + p.Name, "check the backups and open Scrutiny", "SMART of disk " + p.Name
 	case kindBackup:
-		return "бэкап не в порядке", p.Name + ": " + p.Detail, "`systemctl list-timers 'restic*'`", "бэкап: " + p.Name
+		return "a backup is not in order", p.Name + ": " + p.Detail, "`systemctl list-timers 'restic*'`", "backup: " + p.Name
 	case kindHandUnit:
-		return "юнит положен руками", p.Name, "перенеси его в nix или удали", "лишний файл " + p.Name
+		return "a unit was added by hand", p.Name, "move it into nix or delete it", "extra file " + p.Name
 	}
 	return string(p.Kind), p.Name, "", p.key()
 }
@@ -209,7 +209,7 @@ func problemMessage(ps []problem) message {
 	if len(ps) == 1 {
 		return m
 	}
-	m = message{Level: "warn", What: fmt.Sprintf("проблем на homelab: %d", len(ps)), Next: "начни с первой: " + next}
+	m = message{Level: "warn", What: fmt.Sprintf("problems on homelab: %d", len(ps)), Next: "start with the first: " + next}
 	var units []problem
 	for _, p := range ps {
 		what, fact, _, _ := p.wording()
@@ -232,7 +232,7 @@ func recoveryMessage(labels []string) message {
 	if len(labels) == 1 {
 		return message{Level: "ok", What: labels[0]}
 	}
-	return message{Level: "ok", What: fmt.Sprintf("homelab, исправлено: %d", len(labels)), Where: labels}
+	return message{Level: "ok", What: fmt.Sprintf("homelab, fixed: %d", len(labels)), Where: labels}
 }
 
 // notifiedFor is how long a stamp of notify-telegram@ counts as "the owner knows".

@@ -74,7 +74,7 @@ rip_audio() {
   echo "ripping an audio CD"
   abcde -N -x -c "$ABCDE_CONF" -d "$dev"
   find "$MUSIC" -mindepth 1 -user root -exec chown lux:media {} +
-  notify "Аудио-CD готов: $MUSIC"
+  notify "Audio CD is ready: $MUSIC"
 }
 
 rip_video() {
@@ -91,7 +91,7 @@ rip_video() {
     -o "$MEDIA/movies/$name.mkv"
   rm -rf "$work"
   own "$MEDIA/movies/$name.mkv"
-  notify "DVD «$name» готов: $MEDIA/movies/$name.mkv"
+  notify "DVD «$name» is ready: $MEDIA/movies/$name.mkv"
 }
 
 rip_data() {
@@ -107,13 +107,13 @@ rip_data() {
   rmdir "$mnt"
   eject "$dev"
   own "$dest"
-  notify "Диск «$name» скопирован: $dest"
+  notify "Disc «$name» is copied: $dest"
 }
 
 rip() {
   case $(kind) in
-    none) die "В приводе нет диска" ;;
-    blank) die "Диск пустой, рипать нечего" ;;
+    none) die "No disc in the drive" ;;
+    blank) die "The disc is blank, nothing to rip" ;;
     audio) rip_audio ;;
     video) rip_video ;;
     data) rip_data ;;
@@ -162,8 +162,8 @@ burn() {
     data | audio | video) ;;
     *) usage >&2; exit 1 ;;
   esac
-  [ -n "$(ls -A "$src" 2>/dev/null)" ] || die "Нечего записывать: $src пуст"
-  [ "$(prop ID_CDROM_MEDIA)" = 1 ] || die "В приводе нет диска"
+  [ -n "$(ls -A "$src" 2>/dev/null)" ] || die "Nothing to burn: $src is empty"
+  [ "$(prop ID_CDROM_MEDIA)" = 1 ] || die "No disc in the drive"
   echo "burning $mode from $src"
   "burn_$mode" "$src"
   if [ "$src" = "$BURN_ROOT/$mode" ]; then
@@ -172,7 +172,7 @@ burn() {
     mv "$src"/* "$archive"/
     chown -R opencloud:opencloud "$BURN_ROOT/done"
   fi
-  notify "Запись ($mode) готова"
+  notify "Burning ($mode) is done"
 }
 
 auto() {
@@ -192,9 +192,9 @@ auto() {
         if [ -n "$(ls -A "$BURN_ROOT/$mode" 2>/dev/null)" ]; then echo "$mode"; fi
       done)
       case $(grep -c . <<<"$pending" || true) in
-        0) notify "Вставлен пустой диск, а папки Burn пусты" ;;
+        0) notify "A blank disc is in, but the Burn folders are empty" ;;
         1) burn "$pending" ;;
-        *) notify "Вставлен пустой диск, но непусто несколько папок Burn ($(echo "$pending" | xargs)); запусти disc burn <режим>" ;;
+        *) notify "A blank disc is in, but more than one Burn folder has files ($(echo "$pending" | xargs)); run disc burn <mode>" ;;
       esac
       ;;
     *) rip ;;
@@ -206,7 +206,7 @@ cmd=${1:-}
 case $cmd in
   auto)
     dev=${1:-/dev/sr0}
-    trap 'notify "Ошибка, см. journalctl -u disc@${dev#/dev/}"' ERR
+    trap 'notify "Error, see journalctl -u disc@${dev#/dev/}"' ERR
     auto
     ;;
   rip)
