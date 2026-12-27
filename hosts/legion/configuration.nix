@@ -493,7 +493,7 @@ in {
         documents = {
           path = "/home/lux/Documents";
           devices = ["homelab"];
-          ignorePatterns = map (dir: "(?d)${dir}") buildDirs;
+          ignorePatterns = map (dir: "(?d)${dir}") (buildDirs ++ [".git"]); # restic has the repos whole
         };
         downloads = {
           path = "/home/lux/Downloads";
