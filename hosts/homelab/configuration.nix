@@ -272,10 +272,27 @@ in {
 
   # Nobody is at the machine: a kernel panic reboots after 10 s.
   boot.kernel.sysctl."kernel.panic" = 10;
+  # A hang without a panic (18 Nov 2026: 4 h 21 min) ends in a hardware reset after 60 s without a ping from systemd.
+  # The board has two watchdogs; /dev/watchdog0 is intel_oc_wdt, never tried here, so systemd gets the chipset one by name.
+  systemd.settings.Manager = {
+    RuntimeWatchdogSec = "60s";
+    WatchdogDevice = "/dev/watchdog-itco";
+  };
+  # A switch loads the udev rule but does not apply it to devices that exist already: make the link without a reboot.
+  systemd.services.watchdog-link = {
+    description = "Create the link to the chipset watchdog";
+    wantedBy = ["multi-user.target"];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.systemd}/bin/udevadm trigger --action=change --subsystem-match=watchdog";
+    };
+  };
 
   services.fstrim.enable = true;
 
   services.udev.extraRules = ''
+    SUBSYSTEM=="watchdog", ATTR{identity}=="iTCO_wdt", SYMLINK+="watchdog-itco"
     ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", RUN+="${pkgs.hdparm}/bin/hdparm -S 242 /dev/%k"
     ACTION=="change", SUBSYSTEM=="block", KERNEL=="sr[0-9]", ENV{DISK_MEDIA_CHANGE}=="1", ENV{ID_CDROM_MEDIA}=="1", RUN+="${pkgs.systemd}/bin/systemctl --no-block start disc@%k.service"
   '';
