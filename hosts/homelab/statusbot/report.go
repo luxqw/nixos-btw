@@ -114,29 +114,29 @@ type snapshotAge struct {
 func (b *Bot) repoAge(name string) snapshotAge {
 	r, ok := b.cfg.Repos[name]
 	if !ok {
-		return snapshotAge{err: "не настроен"}
+		return snapshotAge{err: "not configured"}
 	}
 	if r.Heartbeat != "" {
 		raw, err := os.ReadFile(r.Heartbeat)
 		if err != nil {
-			return snapshotAge{err: "ни разу не отчитался"}
+			return snapshotAge{err: "never reported"}
 		}
 		ts, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
 		if err != nil {
-			return snapshotAge{err: "битый heartbeat"}
+			return snapshotAge{err: "broken heartbeat"}
 		}
 		return snapshotAge{age: time.Since(time.Unix(ts, 0))}
 	}
 	out, err := run("restic", "-r", r.Repo, "--password-file", b.cfg.PasswordFile,
 		"snapshots", "--latest", "1", "--json", "--no-lock", "-q")
 	if err != nil {
-		return snapshotAge{err: "не читается"}
+		return snapshotAge{err: "cannot be read"}
 	}
 	var snaps []struct {
 		Time time.Time `json:"time"`
 	}
 	if json.Unmarshal([]byte(out), &snaps) != nil || len(snaps) == 0 {
-		return snapshotAge{err: "нет снимков"}
+		return snapshotAge{err: "no snapshots"}
 	}
 	latest := snaps[0].Time
 	for _, s := range snaps {
@@ -147,15 +147,15 @@ func (b *Bot) repoAge(name string) snapshotAge {
 	return snapshotAge{age: time.Since(latest)}
 }
 
-// agoRU is an age in Russian words: "15 мин", "5 ч", "3 дн".
-func agoRU(d time.Duration) string {
+// agoText is a short age: "15 min", "5 h", "3 d".
+func agoText(d time.Duration) string {
 	switch {
 	case d < time.Hour:
-		return fmt.Sprintf("%d мин", int(d.Minutes()))
+		return fmt.Sprintf("%d min", int(d.Minutes()))
 	case d < 48*time.Hour:
-		return fmt.Sprintf("%d ч", int(d.Hours()))
+		return fmt.Sprintf("%d h", int(d.Hours()))
 	default:
-		return fmt.Sprintf("%d дн", int(d.Hours()/24))
+		return fmt.Sprintf("%d d", int(d.Hours()/24))
 	}
 }
 
@@ -188,7 +188,7 @@ func (b *Bot) backupClasses() []backupClass {
 			case a.err != "":
 				bc.bad = append(bc.bad, r+": "+a.err)
 			case a.age > maxAge:
-				bc.bad = append(bc.bad, r+": "+agoRU(a.age))
+				bc.bad = append(bc.bad, r+": "+agoText(a.age))
 			default:
 				bc.copies++
 				medium := b.cfg.Repos[r].Medium

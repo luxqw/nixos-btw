@@ -50,7 +50,7 @@ func newCheckEnv(t *testing.T) *checkEnv {
 		}
 		return out, e.unitsErr
 	}
-	b.cfg = Config{Gatus: srv.URL, Scrutiny: srv.URL, MaxAgeHours: 36, NotifyStampDir: t.TempDir(), UnitNames: map[string]string{"a": "бэкап паролей"}, UserHomes: []string{e.home, "/nonexistent"},
+	b.cfg = Config{Gatus: srv.URL, Scrutiny: srv.URL, MaxAgeHours: 36, NotifyStampDir: t.TempDir(), UnitNames: map[string]string{"a": "password backup"}, UserHomes: []string{e.home, "/nonexistent"},
 		Repos:   map[string]Repo{"laptop": {Medium: "offsite", Heartbeat: e.beat}},
 		Classes: []Class{{Name: "laptop", Live: "laptop", Repos: []string{"laptop"}, Copies: 2}}}
 	e.backupAge(t, time.Hour)
@@ -92,19 +92,19 @@ func TestCheckTellsEachProblemAndItsRecoveryOnce(t *testing.T) {
 		alert, recovery string
 	}{
 		{"failed unit", func(_ *testing.T, e *checkEnv) { e.units = []string{"a.service"} }, func(_ *testing.T, e *checkEnv) { e.units = nil },
-			"🔴 Сбой · бэкап паролей\n▸ homelab — до сих пор не работает\nДальше: перешли это агенту (<code>a</code>)",
-			"✅ Снова в порядке · бэкап паролей"},
+			"🔴 Failure · password backup\n▸ homelab — still not working\nNext: forward this to an agent (<code>a</code>)",
+			"✅ Back to normal · password backup"},
 		{"stale backup", func(t *testing.T, e *checkEnv) { e.backupAge(t, 72*time.Hour) }, func(t *testing.T, e *checkEnv) { e.backupAge(t, time.Hour) },
-			"🟡 Внимание · бэкап не в порядке\n▸ homelab — laptop: laptop: 3 дн\nДальше: <code>systemctl list-timers &#39;restic*&#39;</code>",
-			"✅ Снова в порядке · бэкап: laptop"},
+			"🟡 Warning · a backup is not in order\n▸ homelab — laptop: laptop: 3 d\nNext: <code>systemctl list-timers &#39;restic*&#39;</code>",
+			"✅ Back to normal · backup: laptop"},
 		{"failing drive", func(_ *testing.T, e *checkEnv) {
 			e.smart = `{"data":{"summary":{"a":{"device":{"device_name":"sda","device_status":1}}}}}`
 		}, func(_ *testing.T, e *checkEnv) { e.smart = `{"data":{"summary":{}}}` },
-			"🔴 Сбой · диск отказывает\n▸ homelab — SMART диска sda\nДальше: проверь бэкапы и открой Scrutiny",
-			"✅ Снова в порядке · SMART диска sda"},
+			"🔴 Failure · a disk is failing\n▸ homelab — SMART of disk sda\nNext: check the backups and open Scrutiny",
+			"✅ Back to normal · SMART of disk sda"},
 		{"Gatus down", func(_ *testing.T, e *checkEnv) { e.endpoints = "" }, func(_ *testing.T, e *checkEnv) { e.endpoints = "[]" },
-			"🔴 Сбой · не отвечает Gatus\n▸ homelab — проверки сайтов не идут\nДальше: <code>systemctl status gatus</code>",
-			"✅ Снова в порядке · Gatus"},
+			"🔴 Failure · no answer from Gatus\n▸ homelab — the site checks are not running\nNext: <code>systemctl status gatus</code>",
+			"✅ Back to normal · Gatus"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newCheckEnv(t)
@@ -152,7 +152,7 @@ func TestCheckSkipsUnitsAlreadyTold(t *testing.T) {
 				t.Fatalf("sent %q", got)
 			}
 			e.units = nil // its recovery is told either way
-			expect(t, e.run(t), "✅ Снова в порядке · бэкап паролей")
+			expect(t, e.run(t), "✅ Back to normal · password backup")
 		})
 	}
 }
@@ -171,18 +171,18 @@ func TestCheckFindsHandPlacedUserUnits(t *testing.T) {
 	if err := os.WriteFile(dropIn, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, e.run(t), "🟡 Внимание · юнит положен руками\n▸ homelab — "+dropIn+"\nДальше: перенеси его в nix или удали")
+	expect(t, e.run(t), "🟡 Warning · a unit was added by hand\n▸ homelab — "+dropIn+"\nNext: move it into nix or delete it")
 }
 
 func TestCheckPutsSeveralProblemsInOneMessage(t *testing.T) {
 	e := newCheckEnv(t)
 	e.units = []string{"a.service", "b.service"}
 	e.backupAge(t, 72*time.Hour)
-	expect(t, e.run(t), "🔴 Сбой · проблем на homelab: 3\n▸ бэкап паролей — до сих пор не работает\n▸ Job b.service — до сих пор не работает\n"+
-		"▸ бэкап не в порядке — laptop: laptop: 3 дн\nДальше: перешли это агенту (<code>a</code>, <code>b</code>)")
+	expect(t, e.run(t), "🔴 Failure · problems on homelab: 3\n▸ password backup — still not working\n▸ Job b.service — still not working\n"+
+		"▸ a backup is not in order — laptop: laptop: 3 d\nNext: forward this to an agent (<code>a</code>, <code>b</code>)")
 	e.units = []string{"b.service"}
 	e.backupAge(t, time.Hour)
-	expect(t, e.run(t), "✅ Снова в порядке · homelab, исправлено: 2\n▸ бэкап: laptop\n▸ бэкап паролей")
+	expect(t, e.run(t), "✅ Back to normal · homelab, fixed: 2\n▸ backup: laptop\n▸ password backup")
 }
 
 func TestCheckDoesNotCallAnUnreadablePartRecovered(t *testing.T) {
@@ -190,9 +190,9 @@ func TestCheckDoesNotCallAnUnreadablePartRecovered(t *testing.T) {
 	e.units = []string{"a.service"}
 	e.run(t)
 	e.units, e.unitsErr = nil, errors.New("no bus")
-	expect(t, e.run(t), "🟡 Внимание · не читается список юнитов\n▸ homelab — systemctl не отвечает\nДальше: <code>systemctl --failed</code>")
+	expect(t, e.run(t), "🟡 Warning · the unit list cannot be read\n▸ homelab — systemctl does not answer\nNext: <code>systemctl --failed</code>")
 	e.units, e.unitsErr = []string{"a.service"}, nil
-	expect(t, e.run(t), "✅ Снова в порядке · список юнитов")
+	expect(t, e.run(t), "✅ Back to normal · unit list")
 }
 
 func TestCheckDoesNotCallAVanishedDiskRecovered(t *testing.T) {
@@ -208,15 +208,15 @@ func TestCheckDoesNotCallAVanishedDiskRecovered(t *testing.T) {
 	e.cfg.Disks = []string{"/srv"}
 	used, gone := 95.0, error(nil)
 	diskUsed = func(string) (float64, error) { return used, gone }
-	expect(t, e.run(t), "🟡 Внимание · диск почти полон\n▸ homelab — /srv занят на 95%\nДальше: <code>sudo du -xhd1 /srv | sort -h</code>")
+	expect(t, e.run(t), "🟡 Warning · a disk is almost full\n▸ homelab — /srv is 95% full\nNext: <code>sudo du -xhd1 /srv | sort -h</code>")
 	gone = errors.New("gone")
 	expect(t, e.run(t)) // still the same problem: no recovery
 	used, gone = 40, nil
-	if got := e.run(t); len(got) != 1 || !strings.HasPrefix(got[0], "✅ Снова в порядке") {
+	if got := e.run(t); len(got) != 1 || !strings.HasPrefix(got[0], "✅ Back to normal") {
 		t.Fatalf("no recovery: %q", got)
 	}
 	gone = errors.New("gone")
-	expect(t, e.run(t), "🟡 Внимание · диск не читается\n▸ homelab — /srv не смонтирован или не отвечает\nДальше: <code>findmnt /srv</code>")
+	expect(t, e.run(t), "🟡 Warning · a disk cannot be read\n▸ homelab — /srv is not mounted or does not answer\nNext: <code>findmnt /srv</code>")
 }
 
 func TestCheckRepeatsAFailedSend(t *testing.T) {
@@ -255,9 +255,9 @@ func TestBackupClasses(t *testing.T) {
 		{"two copies are too few", Class{Live: "nvme", Repos: []string{"away"}}, false, ""},
 		{"unless two are enough", Class{Live: "nvme", Repos: []string{"away"}, Copies: 2}, true, ""},
 		{"nothing offsite", Class{Live: "nvme", Repos: []string{"disk"}, Copies: 2}, false, ""},
-		{"too old", Class{Live: "nvme", Repos: []string{"disk", "old"}}, false, "old: 3 дн"},
-		{"never reported", Class{Live: "nvme", Repos: []string{"disk", "never"}}, false, "never: ни разу не отчитался"},
-		{"not configured", Class{Live: "nvme", Repos: []string{"disk", "gone"}}, false, "gone: не настроен"},
+		{"too old", Class{Live: "nvme", Repos: []string{"disk", "old"}}, false, "old: 3 d"},
+		{"never reported", Class{Live: "nvme", Repos: []string{"disk", "never"}}, false, "never: never reported"},
+		{"not configured", Class{Live: "nvme", Repos: []string{"disk", "gone"}}, false, "gone: not configured"},
 	} {
 		b.cfg.Classes = []Class{tc.class}
 		if got := b.backupClasses()[0]; got.ok != tc.ok || strings.Join(got.bad, ";") != tc.bad {
@@ -267,14 +267,14 @@ func TestBackupClasses(t *testing.T) {
 }
 
 func TestUnitNames(t *testing.T) {
-	b := &Bot{cfg: Config{UnitNames: map[string]string{"a": "первый", "job@": "любая задача", "job@x": "задача x"}}}
+	b := &Bot{cfg: Config{UnitNames: map[string]string{"a": "first", "job@": "any job", "job@x": "job x"}}}
 	units := parseUnits("a.service loaded failed failed Some text\njob@x.service loaded failed failed Job x\njob@y.service loaded failed failed Job y\n" +
 		"b.service loaded failed failed Two  words\nc.service not-found failed failed c.service\nsrv.mount loaded failed failed /srv\nd.service\n")
 	var got []string
 	for _, u := range units {
 		got = append(got, b.unitName(u))
 	}
-	if want := []string{"первый", "задача x", "любая задача", "Two words", "c", "/srv", "d"}; !slices.Equal(got, want) {
+	if want := []string{"first", "job x", "any job", "Two words", "c", "/srv", "d"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }

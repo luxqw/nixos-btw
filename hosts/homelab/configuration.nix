@@ -190,7 +190,7 @@
   };
   portAlert = name:
     gatusAlert {
-      where = "homelab, порт ${toString ports.${name}}";
+      where = "homelab, port ${toString ports.${name}}";
       next = "systemctl status ${endpointUnit.${name} or name}";
     };
 
@@ -568,7 +568,7 @@ in {
             interval = "1m";
             conditions = ["[CONNECTED] == true"];
             alerts = gatusAlert {
-              where = "homelab, сервер Minecraft, порт ${toString pumpkin.port}";
+              where = "homelab, Minecraft server, port ${toString pumpkin.port}";
               next = "systemctl status container@pumpkin";
             };
           }
@@ -578,7 +578,7 @@ in {
             interval = "1h";
             conditions = ["[CERTIFICATE_EXPIRATION] > 240h"];
             alerts = gatusAlert {
-              where = "сертификат ${domain}, порог 10 дней до конца срока";
+              where = "certificate ${domain}, threshold 10 days before it expires";
               next = "systemctl list-units --all 'acme-*'";
             };
           }
@@ -592,7 +592,7 @@ in {
             };
             conditions = ["[DNS_RCODE] == NOERROR"];
             alerts = gatusAlert {
-              where = "homelab, DNS для всей домашней сети";
+              where = "homelab, DNS for the whole home network";
               next = "systemctl status adguardhome";
             };
           }
@@ -607,7 +607,7 @@ in {
     allowedHosts = "home.${domain}";
     settings = {
       title = "homelab";
-      language = "ru";
+      language = "en-GB";
       theme = "dark";
       color = "slate";
       headerStyle = "clean";
@@ -637,13 +637,13 @@ in {
     ];
     services = [
       {
-        "Медиа" =
+        "Media" =
           [
-            {Jellyfin = app ports.jellyfin "jellyfin" "jellyfin.svg" "Фильмы и сериалы";}
-            {Navidrome = app ports.navidrome "music" "navidrome.svg" "Музыка";}
+            {Jellyfin = app ports.jellyfin "jellyfin" "jellyfin.svg" "Movies and series";}
+            {Navidrome = app ports.navidrome "music" "navidrome.svg" "Music";}
             {
               qBittorrent =
-                app ports.qbittorrent "torrent" "qbittorrent.svg" "Загрузки"
+                app ports.qbittorrent "torrent" "qbittorrent.svg" "Downloads"
                 // {
                   widget = {
                     type = "qbittorrent";
@@ -651,31 +651,31 @@ in {
                   };
                 };
             }
-            {Jackett = app ports.jackett "jackett" "jackett.svg" "Поиск по трекерам";}
-            {TorrServer = app ports.torrserver "torrserver" "torrserver.png" "Торренты онлайн для Lampa";}
+            {Jackett = app ports.jackett "jackett" "jackett.svg" "Tracker search";}
+            {TorrServer = app ports.torrserver "torrserver" "torrserver.png" "Torrent streaming for Lampa";}
           ]
-          ++ lib.optional hubEnabled {"HomeMusic Hub" = app ports.homemusic "musichub" "mdi-music-box-multiple" "Поиск и загрузка музыки";};
+          ++ lib.optional hubEnabled {"HomeMusic Hub" = app ports.homemusic "musichub" "mdi-music-box-multiple" "Music search and download";};
       }
       {
-        "Файлы" = [
-          {OpenCloud = app ports.opencloud "cloud" "sh-opencloud.svg" "Облако";}
-          {Immich = app ports.immich "photos" "immich.svg" "Фото";}
-          {Vaultwarden = app ports.vaultwarden "vault" "vaultwarden.svg" "Пароли";}
-          {Syncthing = app ports.syncthing "sync" "syncthing.svg" "Documents и Downloads с ноутбука";}
+        "Files" = [
+          {OpenCloud = app ports.opencloud "cloud" "sh-opencloud.svg" "Cloud";}
+          {Immich = app ports.immich "photos" "immich.svg" "Photos";}
+          {Vaultwarden = app ports.vaultwarden "vault" "vaultwarden.svg" "Passwords";}
+          {Syncthing = app ports.syncthing "sync" "syncthing.svg" "Documents and Downloads from the laptop";}
         ];
       }
       {
-        "Личное" = [
-          {Paperless = app ports.paperless "docs" "paperless-ngx.svg" "Документы и сканы";}
-          {Karakeep = app ports.karakeep "keep" "karakeep.svg" "Закладки и статьи";}
-          {"Firefly III" = app ports.firefly "budget" "firefly-iii.svg" "Бюджет";}
+        "Personal" = [
+          {Paperless = app ports.paperless "docs" "paperless-ngx.svg" "Documents and scans";}
+          {Karakeep = app ports.karakeep "keep" "karakeep.svg" "Bookmarks and articles";}
+          {"Firefly III" = app ports.firefly "budget" "firefly-iii.svg" "Budget";}
         ];
       }
       {
-        "Система" = [
+        "System" = [
           {
             AdGuard =
-              app ports.adguard "adguard" "adguard-home.svg" "DNS и блокировка рекламы"
+              app ports.adguard "adguard" "adguard-home.svg" "DNS and ad blocking"
               // {
                 widget = {
                   type = "adguard";
@@ -684,10 +684,10 @@ in {
                 };
               };
           }
-          {Beszel = app ports.beszel "beszel" "beszel.svg" "Нагрузка на сервер";}
+          {Beszel = app ports.beszel "beszel" "beszel.svg" "Server load";}
           {
             Gatus =
-              app ports.gatus "status" "gatus.svg" "Живы ли сервисы"
+              app ports.gatus "status" "gatus.svg" "Are the services up"
               // {
                 widget = {
                   type = "gatus";
@@ -697,7 +697,7 @@ in {
           }
           {
             Scrutiny =
-              app ports.scrutiny "disks" "scrutiny.svg" "Здоровье дисков"
+              app ports.scrutiny "disks" "scrutiny.svg" "Disk health"
               // {
                 widget = {
                   type = "scrutiny";
@@ -708,12 +708,12 @@ in {
         ];
       }
       {
-        "Игры" = [
+        "Games" = [
           {
             Minecraft = {
               href = "https://mcsrvstat.us/server/mc.${domain}";
               icon = "minecraft.svg";
-              description = "mc.${domain}, клиент 26.3";
+              description = "mc.${domain}, client 26.3";
               widget = {
                 type = "minecraft";
                 url = "udp://${pumpkin.localAddress}:${toString pumpkin.port}";
@@ -725,9 +725,9 @@ in {
     ];
     bookmarks = [
       {
-        "Ссылки" = [
+        "Links" = [
           {
-            "Роутер" = [
+            "Router" = [
               {
                 href = "http://192.168.1.1";
                 icon = "huawei.svg";
@@ -756,7 +756,7 @@ in {
   };
 
   environment.etc."homepage-dashboard/settings.yaml".source = let
-    rows = ["Медиа" "Файлы" "Личное" "Система" "Игры" "Ссылки"];
+    rows = ["Media" "Files" "Personal" "System" "Games" "Links"];
     layout = lib.concatMapStringsSep "," (group: ''${builtins.toJSON group}:{"style":"row","columns":4}'') rows;
   in
     lib.mkForce (pkgs.writeText "settings.yaml"
@@ -806,7 +806,7 @@ in {
         TempPath = "${media}/downloads/.incomplete";
       };
       Preferences = {
-        General.Locale = "ru";
+        General.Locale = "en";
         # Only 8443 and Pumpkin are forwarded; UPnP would open a port on its own.
         Connection.UPnP = false;
         WebUI = {

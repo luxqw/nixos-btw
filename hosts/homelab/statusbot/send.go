@@ -6,7 +6,7 @@ package main
 //
 //	<emoji> <level> · <what>
 //	▸ <where — fact>            (one line per --where)
-//	Дальше: <next>              (text in `backticks` becomes <code>)
+//	Next: <next>              (text in `backticks` becomes <code>)
 //
 // `ok` and `info` are sent without a sound; `crit` and `warn` too between 23:00 and 09:00 in Belgrade, unless --loud says
 // that it cannot wait for the morning (homelab is down, a disk is failing or full).
@@ -39,10 +39,10 @@ var levels = map[string]struct {
 	head   string
 	silent bool
 }{
-	"crit": {"🔴 Сбой", false},
-	"warn": {"🟡 Внимание", false},
-	"ok":   {"✅ Снова в порядке", true},
-	"info": {"ℹ️ К сведению", true},
+	"crit": {"🔴 Failure", false},
+	"warn": {"🟡 Warning", false},
+	"ok":   {"✅ Back to normal", true},
+	"info": {"ℹ️ Info", true},
 }
 
 const nightFrom, nightTo = 23, 9 // hours in ownerZone
@@ -110,7 +110,7 @@ func (m message) render() (text string, silent bool, err error) {
 		}
 		// Room for this line's marker and for the line that says how many were left out.
 		if n := utf16Len(w) + 3; n > left && left < maxWhereUnits {
-			lines = append(lines, fmt.Sprintf("▸ …и ещё %d", len(m.Where)-i))
+			lines = append(lines, fmt.Sprintf("▸ …and %d more", len(m.Where)-i))
 			break
 		} else {
 			left -= n
@@ -118,7 +118,7 @@ func (m message) render() (text string, silent bool, err error) {
 		lines = append(lines, "▸ "+html.EscapeString(cutUnits(w, maxWhereUnits)))
 	}
 	if next := oneLine(m.Next); next != "" {
-		lines = append(lines, "Дальше: "+backtickRe.ReplaceAllString(html.EscapeString(cutUnits(next, maxNextUnits)), "<code>$1</code>"))
+		lines = append(lines, "Next: "+backtickRe.ReplaceAllString(html.EscapeString(cutUnits(next, maxNextUnits)), "<code>$1</code>"))
 	}
 	return strings.Join(lines, "\n"), l.silent, nil
 }

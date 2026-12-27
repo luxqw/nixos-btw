@@ -19,14 +19,14 @@ func TestSendRender(t *testing.T) {
 		want   string
 		silent bool
 	}{
-		{"full shape", []string{"--level", "crit", "--what", "упал backup-x", "--where", "homelab — код выхода 1", "--next", "`journalctl -u backup-x -n 50`"},
-			"🔴 Сбой · упал backup-x\n▸ homelab — код выхода 1\nДальше: <code>journalctl -u backup-x -n 50</code>", false},
-		{"crit is the default, the rest is optional", []string{"--what", "нет связи"}, "🔴 Сбой · нет связи", false},
-		{"several places", []string{"--level=warn", "--what=два места", "--where=a — 1", "--where=b — 2"}, "🟡 Внимание · два места\n▸ a — 1\n▸ b — 2", false},
-		{"recovery is silent", []string{"--level", "ok", "--what", "сайт"}, "✅ Снова в порядке · сайт", true},
-		{"info is silent", []string{"--level", "info", "--what", "диск готов"}, "ℹ️ К сведению · диск готов", true},
-		{"html is escaped, also in code", []string{"--what", "<b> & co", "--next", "`a <b>`"}, "🔴 Сбой · &lt;b&gt; &amp; co\nДальше: <code>a &lt;b&gt;</code>", false},
-		{"newlines and empty places go", []string{"--what", "a\n b", "--where", " \n", "--where", "c\nd"}, "🔴 Сбой · a b\n▸ c d", false},
+		{"full shape", []string{"--level", "crit", "--what", "backup-x failed", "--where", "homelab — exit code 1", "--next", "`journalctl -u backup-x -n 50`"},
+			"🔴 Failure · backup-x failed\n▸ homelab — exit code 1\nNext: <code>journalctl -u backup-x -n 50</code>", false},
+		{"crit is the default, the rest is optional", []string{"--what", "no connection"}, "🔴 Failure · no connection", false},
+		{"several places", []string{"--level=warn", "--what=two places", "--where=a — 1", "--where=b — 2"}, "🟡 Warning · two places\n▸ a — 1\n▸ b — 2", false},
+		{"recovery is silent", []string{"--level", "ok", "--what", "site"}, "✅ Back to normal · site", true},
+		{"info is silent", []string{"--level", "info", "--what", "disc is ready"}, "ℹ️ Info · disc is ready", true},
+		{"html is escaped, also in code", []string{"--what", "<b> & co", "--next", "`a <b>`"}, "🔴 Failure · &lt;b&gt; &amp; co\nNext: <code>a &lt;b&gt;</code>", false},
+		{"newlines and empty places go", []string{"--what", "a\n b", "--where", " \n", "--where", "c\nd"}, "🔴 Failure · a b\n▸ c d", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, err := parseSend(tc.args, io.Discard)
@@ -53,7 +53,7 @@ func TestSendFitsTelegram(t *testing.T) {
 	long := strings.Repeat("я😀&", 3000)
 	many := message{Level: "warn", What: long, Next: "`" + long + "`"}
 	for range 400 {
-		many.Where = append(many.Where, "место — факт с числом 12")
+		many.Where = append(many.Where, "place — fact with the number 12")
 	}
 	for name, m := range map[string]message{"one long line": {Level: "crit", What: long, Where: []string{long}, Next: long}, "many lines": many} {
 		text, _, err := m.render()
@@ -68,7 +68,7 @@ func TestSendFitsTelegram(t *testing.T) {
 			t.Errorf("%s: broken text", name)
 		}
 	}
-	if text, _, _ := many.render(); !strings.Contains(text, "▸ …и ещё ") {
+	if text, _, _ := many.render(); !strings.Contains(text, "▸ …and ") {
 		t.Error("the places left out are not counted")
 	}
 }

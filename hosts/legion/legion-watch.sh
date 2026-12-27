@@ -1,6 +1,6 @@
 # legion-watch: the one model-free watcher that has to run on legion (a user timer, every 10 minutes). Three checks,
 # each independent of the others:
-# Desktop notices are in English like the desktop itself, Telegram messages in Russian.
+# Desktop notices and Telegram messages are in English.
 #   homelab   does homelab answer? A host cannot report its own death. Up = sshd at its LAN or `home` WireGuard address
 #             shows homelab's host key. A failure counts only on the home LAN (the default gateway is the one seen
 #             there while homelab answered) or with the `home` tunnel up and internet behind it, so travel is silent.
@@ -93,9 +93,9 @@ telegram() { # level(crit|ok) what where next
     return 0
   fi
   say "telegram: statusbot send failed, trying curl"
-  if [[ "$1" == ok ]]; then head="✅ Снова в порядке" silent=true; else head="🔴 Сбой"; fi
+  if [[ "$1" == ok ]]; then head="✅ Back to normal" silent=true; else head="🔴 Failure"; fi
   text="$head · $2"$'\n'"▸ $3"
-  if [[ -n "$4" ]]; then text+=$'\n'"Дальше: $4"; fi
+  if [[ -n "$4" ]]; then text+=$'\n'"Next: $4"; fi
   # The token goes through stdin (-K -), never argv.
   printf 'url = "https://api.telegram.org/bot%s/sendMessage"\ndata-urlencode = "chat_id=%s"\n' "$token" "$chat" |
     "$curl_cmd" -sS -f -o /dev/null --max-time 30 -K - -d "disable_notification=$silent" --data-urlencode "text=$text" 2>/dev/null
@@ -142,10 +142,10 @@ counted_from() { # prints why a failure counts here (LAN or tunnel); fails when 
   # Collected first: `gateway_macs | grep -q` fails under pipefail when a second default route follows the match.
   macs=$(gateway_macs || true)
   if [[ -n "$home_mac" ]] && grep -qxF "$home_mac" <<<"$macs"; then
-    echo "из домашней сети"
+    echo "from the home network"
   elif "$ip_cmd" link show dev "$wg_if" >/dev/null 2>&1 &&
     "$curl_cmd" -sS -o /dev/null --max-time 10 "$net_url" 2>/dev/null; then
-    echo "через домашний туннель"
+    echo "through the home tunnel"
   else
     return 1
   fi
@@ -162,7 +162,7 @@ check_homelab() {
     if [[ -e "$alert_desktop" ]] && desktop normal check_circle "homelab is back" "It answers again."; then
       rm -f "$alert_desktop"
     fi
-    if [[ -e "$alert_telegram" ]] && telegram ok "homelab отвечает" "homelab — снова виден с legion" ""; then
+    if [[ -e "$alert_telegram" ]] && telegram ok "homelab answers" "homelab — visible from legion again" ""; then
       rm -f "$alert_telegram"
     fi
     rm -f "$count_file"
@@ -180,12 +180,12 @@ check_homelab() {
   echo "$count" >"$count_file"
   say "homelab: no answer $from, failure $count"
   ((count >= threshold)) || return 0
-  fact="не отвечает $count проверки подряд (~$((count * 10)) мин) $from"
-  next="Проверь питание и сеть homelab."
+  fact="no answer for $count checks in a row (~$((count * 10)) min) $from"
+  next="Check the power and network of homelab."
   checks="$count checks in a row (~$((count * 10)) min)" hint="Check its power and network."
   # The tunnel interface exists even when a foreign network drops WireGuard or the home uplink is down.
-  if [[ "$from" == *туннель* ]]; then
-    next="Проверь homelab и домашний интернет; чужая сеть могла закрыть WireGuard."
+  if [[ "$from" == *tunnel* ]]; then
+    next="Check homelab and the home internet; this network may block WireGuard."
     hint="Checked through the home tunnel: also check the home internet, or this network blocks WireGuard."
   fi
   if [[ ! -e "$alert_desktop" ]] &&
@@ -193,7 +193,7 @@ check_homelab() {
     touch "$alert_desktop"
   fi
   if [[ ! -e "$alert_telegram" ]] &&
-    telegram crit "homelab не отвечает" "homelab — $fact" "$next"; then
+    telegram crit "homelab does not answer" "homelab — $fact" "$next"; then
     touch "$alert_telegram"
   fi
   return 0

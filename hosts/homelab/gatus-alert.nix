@@ -7,7 +7,7 @@
 }: let
   # Telegram knows &lt; &gt; &amp; and &quot;, not the &apos; of lib.escapeXML.
   esc = lib.replaceStrings ["&" "<" ">"] ["&amp;" "&lt;" "&gt;"];
-  quoted = builtins.toJSON "[ENDPOINT_NAME]\n▸ ${esc where}\nДальше: <code>${esc next}</code>";
+  quoted = builtins.toJSON "[ENDPOINT_NAME]\n▸ ${esc where}\nNext: <code>${esc next}</code>";
   # Without the opening quote: the placeholder, filled last, ends inside the JSON string (see telegram-notify.nix).
   rest = builtins.substring 1 (builtins.stringLength quoted - 1) quoted;
 in [
