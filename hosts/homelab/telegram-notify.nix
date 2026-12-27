@@ -62,8 +62,6 @@ in {
       btrbk-local = "local disk snapshots";
       caddy = "entry to all homelab sites (Caddy)";
       "container@pumpkin" = "Minecraft server";
-      firefly-iii-cron = "Firefly daily job";
-      firefly-iii-setup = "Firefly setup";
       flaresolverr = "site protection bypass for torrent search";
       forgejo = "Forgejo, home git";
       forgejo-dump = "Forgejo backup";
@@ -93,7 +91,6 @@ in {
       paperless-scheduler = "Paperless scheduler";
       paperless-task-queue = "document processing (Paperless)";
       paperless-web = "documents (Paperless)";
-      phpfpm-firefly-iii = "finances (Firefly)";
       postgresql = "PostgreSQL database";
       qbittorrent = "torrent downloads (qBittorrent)";
       redis-immich = "Immich cache";
