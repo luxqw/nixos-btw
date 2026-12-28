@@ -10,22 +10,9 @@
   inherit (t3) t3Pkgs;
   t3Release = t3.release;
   zen = inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default;
-  # Discord 1.0.171 dropped the old moduleUpdater that nixpkgs still relies on
-  # (modules symlinked into ~/.config/discord/<ver>/modules), so it crashes
-  # with "Cannot find module 'discord_desktop_core'". Point it at the store
-  # modules through build_info.json instead. Drop once nixpkgs fixes it.
-  discordFixed = pkgs.discord.override {
-    unwrappedDiscord = pkgs.discord.passthru.unwrappedDiscord.overrideAttrs (old: {
-      postInstall =
-        (old.postInstall or "")
-        + ''
-          bi=$out/opt/Discord/resources/build_info.json
-          ${lib.getExe pkgs.jq} --arg root "$out/opt/Discord/modules" \
-            '. + {localModulesRoot: $root, disableUpdater: true}' "$bi" > "$bi.new"
-          mv "$bi.new" "$bi"
-        '';
-    });
-  };
+  # Pins a newer release than nixpkgs has, in the format of its sources.json;
+  # drop it once nixpkgs is at 1.0.177 or later.
+  discordNew = pkgs.discord.override {source = lib.importJSON ./discord-source.json;};
   nvimGrammars = pkgs.symlinkJoin {
     name = "nvim-treesitter-parsers";
     paths = with pkgs.vimPlugins.nvim-treesitter.grammarPlugins; [
@@ -925,7 +912,7 @@ in {
         zen
         launcherEntries
         telegram-desktop
-        discordFixed
+        discordNew
         (callPackage ./discord-phoenix {})
         onlyoffice-desktopeditors
         bitwarden-cli
