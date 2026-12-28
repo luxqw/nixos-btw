@@ -303,6 +303,8 @@ in {
 
       # agent shells have no terminal; there a bare eza prints nothing or hangs
       [[ -t 1 ]] && alias ls=eza
+      # and there a pattern without a match goes through as text, as in bash, instead of ending the whole command
+      [[ -t 1 ]] || setopt no_nomatch
 
       stty -ixon
 
@@ -954,6 +956,10 @@ in {
       ];
 
       cli = [
+        python3
+        sqlite
+        yq-go
+        poppler-utils
         shellcheck
         shfmt
         ripgrep
