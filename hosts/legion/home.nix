@@ -220,6 +220,7 @@ in {
   imports = [
     inputs.t3-code-nix.homeModules.t3code
     ./legion-watch.nix
+    ./course-files.nix
     inputs.nixos-private.homeModules.legion # user units that stay out of the public repo
   ];
 
