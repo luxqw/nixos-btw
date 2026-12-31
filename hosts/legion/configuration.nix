@@ -177,6 +177,15 @@ in {
   boot.initrd.compressorArgs = ["-9e" "--check=crc32"];
   boot.loader.efi.canTouchEfiVariables = true;
   boot.kernelPackages = pkgs.linuxPackages_latest;
+  # The firmware starts CPU 0 about 2 s behind the other cores, so the kernel drops the TSC for the slow HPET.
+  # The patch moves the cores together at boot. It means a local kernel build on every kernel update.
+  boot.kernelPatches = [
+    {
+      name = "tsc-directsync";
+      patch = ./tsc-directsync.patch;
+    }
+  ];
+  boot.kernelParams = ["tsc=directsync"];
 
   boot.extraModulePackages = with config.boot.kernelPackages; [
     (v4l2loopback.overrideAttrs (old: {
