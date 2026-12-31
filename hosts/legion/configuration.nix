@@ -350,6 +350,12 @@ in {
       boot.blacklistedKernelModules = ["nova_core" "nvidiafb"];
       # The main entry's initrd, for the same reason as in on-the-go. It loads no graphics driver.
       system.build.initialRamdisk = lib.mkForce config.system.build.initialRamdisk;
+      # The mouse pointer lags in Nouveau's cursor plane, so niri draws it. Read by dotfiles/niri/config.kdl.
+      environment.etc."niri/nouveau.kdl".text = ''
+        debug {
+            disable-cursor-plane
+        }
+      '';
     };
   };
 

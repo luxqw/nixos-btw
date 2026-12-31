@@ -296,3 +296,5 @@ include optional=true "dms/alttab.kdl"
 include optional=true "dms/wpblur.kdl"
 include optional=true "dms/windowrules.kdl"
 include optional=true "dms/cursor.kdl"
+// Exists only in the nouveau boot entry (hosts/legion/configuration.nix).
+include optional=true "/etc/niri/nouveau.kdl"
