@@ -193,17 +193,16 @@ in {
     }))
   ];
 
-  boot.kernelModules = [
-    "xt_TPROXY"
-    "xt_socket"
-    "xt_mark"
-    "iptable_mangle"
-    "nf_tproxy_ipv4"
-    "v4l2loopback"
-    "nvidia"
-    "nvidia_modeset"
-    "nvidia_drm"
-  ];
+  boot.kernelModules =
+    [
+      "xt_TPROXY"
+      "xt_socket"
+      "xt_mark"
+      "iptable_mangle"
+      "nf_tproxy_ipv4"
+      "v4l2loopback"
+    ]
+    ++ lib.optionals config.hardware.nvidia.enabled ["nvidia" "nvidia_modeset" "nvidia_drm"];
 
   boot.extraModprobeConfig = ''
     options v4l2loopback devices=1 video_nr=10 card_label="OBS Cam" exclusive_caps=1
@@ -339,6 +338,18 @@ in {
       # Same initrd as the main entry (only nvidia options differ, and nvidia loads after the initrd),
       # so the ESP holds one initrd per generation instead of two.
       boot.initrd.systemd.contents."/etc/modprobe.d/nixos.conf".source = lib.mkForce config.environment.etc."modprobe.d/nixos.conf".source;
+    };
+
+    # The open driver, for games on NVK. The main entry stays on NVIDIA's: pick that one if this gives no picture.
+    nouveau.configuration = {
+      system.nixos.tags = ["nouveau"];
+      services.xserver.videoDrivers = lib.mkForce ["modesetting"];
+      boot.extraModulePackages = [(config.boot.kernelPackages.callPackage ./nouveau-nvk.nix {})];
+      boot.kernelModules = ["nouveau"];
+      # Both would take the card before Nouveau does.
+      boot.blacklistedKernelModules = ["nova_core" "nvidiafb"];
+      # The main entry's initrd, for the same reason as in on-the-go. It loads no graphics driver.
+      system.build.initialRamdisk = lib.mkForce config.system.build.initialRamdisk;
     };
   };
 
