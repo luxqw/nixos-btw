@@ -143,11 +143,6 @@
 
       configure rutor .
       configure noname-club .
-      configure rutracker '
-        map(if .id == "username" then .value = env.RUTRACKER_USERNAME
-            elif .id == "password" then .value = env.RUTRACKER_PASSWORD
-            elif .id == "striprussianletters" then .value = false
-            else . end)'
     '';
   };
 
@@ -350,7 +345,6 @@ in {
     harmonia = secret "harmonia";
     caddy-auth = secret "caddy-auth";
     webdav = secret "webdav";
-    rutracker = secret "rutracker";
     syncthing-cert = secret "syncthing-cert" // {owner = "syncthing";};
     syncthing-key = secret "syncthing-key" // {owner = "syncthing";};
   };
@@ -802,7 +796,6 @@ in {
     serviceConfig = {
       Type = "oneshot";
       User = config.services.jackett.user;
-      EnvironmentFile = config.age.secrets.rutracker.path;
       ExecStart = lib.getExe jackettIndexers;
     };
   };
