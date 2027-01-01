@@ -30,6 +30,10 @@ stdenv.mkDerivation {
     runHook postUnpack
   '';
 
+  # Applied before the patch set: brightness of the laptop's own screen, which Nouveau cannot set on this card.
+  patches = [./nouveau-backlight.patch];
+  patchFlags = ["-p1" "-d" "linux"];
+
   dontConfigure = true;
 
   buildPhase = ''
