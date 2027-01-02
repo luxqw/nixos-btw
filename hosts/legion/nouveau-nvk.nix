@@ -15,9 +15,9 @@ stdenv.mkDerivation {
 
   patchset = fetchgit {
     url = "https://oak.radicle.garden/z2K8fticzSEZb5PF9YDFk2GHY3V3b.git";
-    rev = "179c92924238239213740dac98beaa500971dc5c";
+    rev = "149cd17dafac8f2fd6c04a66b6559f3195464c99";
     sparseCheckout = ["patches/nvidia"];
-    hash = "sha256-bdV7llNH2WMEWa1xDZH2Pb3H5bkAERPrZtJf/1SNQzg=";
+    hash = "sha256-VAsPUFTMaiGUPPib/ToFw2AtlXHYhBL/dETLNJ9CGkY=";
   };
 
   nativeBuildInputs = kernel.moduleBuildDependencies ++ [git];
